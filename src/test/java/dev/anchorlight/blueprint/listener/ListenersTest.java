@@ -1,11 +1,13 @@
 package dev.anchorlight.blueprint.listener;
 
 import dev.anchorlight.blueprint.PluginTestBase;
+import io.papermc.paper.event.player.PlayerFlowerPotManipulateEvent;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.Lectern;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.entity.Arrow;
@@ -23,8 +25,10 @@ import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
+import org.bukkit.event.player.PlayerTakeLecternBookEvent;
 import org.bukkit.event.vehicle.VehicleDamageEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -80,6 +84,10 @@ class ListenersTest extends PluginTestBase {
         Boat boat = castle.spawn(castle.getSpawnLocation(), OakBoat.class);
         assertFalse(allowed(new EntityPlaceEvent(boat, guest, block, BlockFace.UP, EquipmentSlot.HAND)), "boat place");
         assertFalse(allowed(new VehicleDamageEvent(boat, DamageSource.builder(DamageType.GENERIC).build(), guest, 1)), "boat break");
+
+        assertFalse(allowed(new PlayerFlowerPotManipulateEvent(guest, block, new ItemStack(Material.POPPY), true)), "flower pot");
+        block.setType(Material.LECTERN);
+        assertFalse(allowed(new PlayerTakeLecternBookEvent(guest, null, (Lectern) block.getState())), "lectern book");
 
         Arrow arrow = castle.spawn(castle.getSpawnLocation(), Arrow.class);
         arrow.setShooter(guest);

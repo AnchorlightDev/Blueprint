@@ -29,7 +29,7 @@ public abstract class PluginTestBase {
 
     @BeforeEach
     void startServer() {
-        server = MockBukkit.mock(new DiskServer(container));
+        server = MockBukkit.mock(new DiskServer(container, flatLayout()));
         server.addMainWorld();
         prepare();
         TestBlueprintPlugin.testConfig = config();
@@ -42,6 +42,11 @@ public abstract class PluginTestBase {
     @AfterEach
     void stopServer() {
         MockBukkit.unmock();
+    }
+
+    /** Whether to imitate the world folders of Paper versions before 26. */
+    protected boolean flatLayout() {
+        return false;
     }
 
     /** Runs before the plugin is enabled. */

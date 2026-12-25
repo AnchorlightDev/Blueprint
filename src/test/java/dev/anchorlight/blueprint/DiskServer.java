@@ -23,20 +23,29 @@ import java.util.UUID;
 public class DiskServer extends ServerMock {
 
     private final Path container;
+    /** Older Paper versions keep each world directly in the container, with its ID in uid.dat. */
+    private final boolean flatLayout;
     /** World names that fail to load, to simulate a broken world. */
     public final Set<String> brokenWorlds = new HashSet<>();
 
-    public DiskServer(Path container) {
+    public DiskServer(Path container, boolean flatLayout) {
         this.container = container;
+        this.flatLayout = flatLayout;
     }
 
+    /** Where the server keeps the world's files. */
     public Path dimension(String name) {
+        if (flatLayout) return container.resolve(name);
         return container.resolve("world/dimensions/minecraft").resolve(name);
     }
 
     /** Adds the server's own main world, stored as "overworld" like Paper does. */
     public void addMainWorld() {
-        addWorld(new DiskWorld("world", dimension("overworld")));
+        addWorld(new DiskWorld("world", dimension(flatLayout ? "world" : "overworld"), idFile()));
+    }
+
+    private String idFile() {
+        return flatLayout ? "uid.dat" : "data/paper/metadata.dat";
     }
 
     @Override
@@ -54,8 +63,8 @@ public class DiskServer extends ServerMock {
         if (Set.of("overworld", "the_nether", "the_end").contains(name)) {
             throw new IllegalArgumentException("Cannot create a world with key minecraft:" + name);
         }
-        migrateFlatFolder(name);
-        DiskWorld world = new DiskWorld(name, dimension(name));
+        if (!flatLayout) migrateFlatFolder(name);
+        DiskWorld world = new DiskWorld(name, dimension(name), idFile());
         // Paper refuses a world whose stored ID belongs to another loaded world
         if (getWorlds().stream().anyMatch(other -> other.getUID().equals(world.getUID()))) return null;
         addWorld(world);
@@ -87,14 +96,15 @@ public class DiskServer extends ServerMock {
 
     public static class DiskWorld extends WorldMock {
         private final Path folder;
+        private final Path idFile;
         private final UUID id;
 
-        DiskWorld(String name, Path folder) {
+        DiskWorld(String name, Path folder, String idFileName) {
             super(new WorldCreator(name));
             this.folder = folder;
+            this.idFile = folder.resolve(idFileName);
             try {
                 Files.createDirectories(folder);
-                Path idFile = folder.resolve("data/paper/metadata.dat");
                 this.id = Files.exists(idFile) ? UUID.fromString(Files.readString(idFile)) : UUID.randomUUID();
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
@@ -111,7 +121,6 @@ public class DiskServer extends ServerMock {
             try {
                 Files.createDirectories(region.getParent());
                 if (!Files.exists(region)) Files.writeString(region, "empty");
-                Path idFile = folder.resolve("data/paper/metadata.dat");
                 Files.createDirectories(idFile.getParent());
                 Files.writeString(idFile, id.toString());
             } catch (IOException e) {

@@ -9,7 +9,7 @@ worlds:
   # The sub-folder that holds all Blueprint worlds.  MUST match bukkit.yml:
   #   settings:
   #     world-container: blueprint
-  # Worlds are then stored at: <serverRoot>/blueprint/<name>/
+  # Changing it here moves nothing: Blueprint only uses it to warn you when the two differ.
   container-directory: "blueprint"
   # Number of worlds shown per /blueprint list page
   page-size: 10
@@ -32,7 +32,7 @@ worlds:
 
 snapshots:
   enabled: true
-  # Create an automatic backup snapshot before restoring
+  # Back up the world before restoring a snapshot, so the restore can be undone
   auto-backup-before-restore: true
   # Maximum snapshots stored per world (oldest is pruned first, 0 = unlimited)
   max-per-world: 25
@@ -40,7 +40,8 @@ snapshots:
 safety:
   # Require the "confirm" keyword for /blueprint delete
   require-delete-confirmation: true
-  # Regex that world names must match
+  # Pattern (regular expression) that world names must match.
+  # The default allows 3 to 32 lowercase letters, numbers, hyphens and underscores.
   allowed-world-name-regex: "^[a-z0-9_-]{3,32}$"
 
 messages:

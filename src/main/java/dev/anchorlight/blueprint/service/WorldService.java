@@ -4,6 +4,7 @@ import dev.anchorlight.blueprint.BlueprintPlugin;
 import dev.anchorlight.blueprint.config.BlueprintConfig;
 import dev.anchorlight.blueprint.database.BlueprintStorage;
 import dev.anchorlight.blueprint.database.StorageException;
+import dev.anchorlight.blueprint.database.YamlBlueprintStorage;
 import dev.anchorlight.blueprint.model.AuditAction;
 import dev.anchorlight.blueprint.model.WorldMetadata;
 import dev.anchorlight.blueprint.model.WorldStatus;
@@ -41,6 +42,10 @@ public class WorldService {
     /** Where Paper 26+ keeps a world's unique ID, relative to the world folder. */
     static final String PAPER_ID_FILE = "data/paper/metadata.dat";
 
+    /** Height of the glass platform in new worlds. Players spawn on the block above it. */
+    private static final int PLATFORM_Y = 64;
+    private static final long NOON = 6000; // ticks
+
     private final BlueprintPlugin plugin;
     private final BlueprintStorage storage;
     private final BlueprintConfig config;
@@ -62,15 +67,13 @@ public class WorldService {
     /**
      * Registers an externally-prepared world with Blueprint and immediately loads it.
      *
-     * <p>Unlike {@link #createWorld}, this method does not create a spawn platform and
-     * will not overwrite existing region data — it simply registers the name, fires
-     * WorldCreator (so Paper can locate the dimension), applies build-world rules, and
-     * saves {@code level.dat} if it was absent.</p>
+     * <p>Unlike {@link #createWorld}, this adds no spawn platform and keeps the existing
+     * terrain.</p>
      *
      * <strong>Must be called on the main thread.</strong>
      *
      * @throws IllegalArgumentException if the name is invalid or already registered
-     * @throws StorageException         on database failure
+     * @throws StorageException         if the world's record cannot be read or saved
      */
     public WorldMetadata importWorld(@NotNull String name, @Nullable UUID actor) throws StorageException {
         if (!config.isValidWorldName(name)) {
@@ -85,7 +88,7 @@ public class WorldService {
         }
 
         String folderName = name;
-        // Look for world data in the world container — search case-insensitively on disk
+        // Look for world data in the world container - search case-insensitively on disk
         // since the folder may have been created with mixed case (e.g. CFCHubExpansion).
         Path importPath    = findImportFolder(name);
         Path dimensionPath = computeDimensionPath(folderName);
@@ -106,12 +109,12 @@ public class WorldService {
 
         try {
             // A record copied along with the folder describes the original world, not this one.
-            FileUtil.deleteIfExists(importPath.resolve("blueprint.yml"));
+            FileUtil.deleteIfExists(importPath.resolve(YamlBlueprintStorage.RECORD_FILE));
         } catch (IOException e) {
             throw new IllegalStateException("Could not prepare '" + name + "' for import: " + e.getMessage());
         }
 
-        // Data confirmed — load the world, register in DB, apply rules
+        // Data confirmed - load the world, save its record, apply rules
         World world = Bukkit.getWorld(folderName);
         if (world == null) {
             world = createBukkitWorld(folderName);
@@ -142,7 +145,7 @@ public class WorldService {
         File exact = new File(worldContainer, name);
         if (hasRegionData(exact.toPath())) return exact.toPath().toAbsolutePath().normalize();
 
-        // Case-insensitive fallback — common when users upload worlds with mixed-case names
+        // Case-insensitive fallback - common when users upload worlds with mixed-case names
         File[] dirs = worldContainer.listFiles(File::isDirectory);
         if (dirs == null) return null;
         for (File dir : dirs) {
@@ -163,16 +166,12 @@ public class WorldService {
     }
 
     /**
-     * Computes the on-disk path Paper uses after its LegacyCraftBukkitWorldMigration.
-     * Paper migrates flat world folders (blueprint/&lt;name&gt;/) into the primary world's
-     * dimensions directory: blueprint/world/dimensions/minecraft/&lt;name&gt;/.
+     * Works out where Paper 26 keeps a world's files: inside the main world's folder, at
+     * {@code <world container>/<main world>/dimensions/minecraft/<name>/}.
      */
     private @NotNull Path computeDimensionPath(@NotNull String folderName) {
-        // Paper migrates blueprint worlds into the primary world's dimensions directory. The primary
-        // world is not necessarily the configured fallback-world, so ask the server for it.
-        // Use the world container + main world name directly — NOT mainWorld.getWorldFolder(),
-        // which returns the overworld sub-folder (blueprint/world/dimensions/minecraft/overworld/)
-        // and would produce a doubled path like .../overworld/dimensions/minecraft/<name>.
+        // The main world is not always the configured fallback world, so ask the server for it.
+        // Its getWorldFolder() is no help: that is already inside dimensions/minecraft/.
         return Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize()
                 .resolve(Bukkit.getWorlds().get(0).getName())
                 .resolve("dimensions/minecraft")
@@ -196,7 +195,7 @@ public class WorldService {
      * @param name  logical world name (validated)
      * @param owner UUID of the creating player; null for console
      * @throws IllegalArgumentException if the name is invalid or already taken
-     * @throws StorageException         on database failure
+     * @throws StorageException         if the world's record cannot be read or saved
      */
     public WorldMetadata createWorld(@NotNull String name, @Nullable UUID owner) throws StorageException {
         requireNameAvailable(name);
@@ -279,7 +278,7 @@ public class WorldService {
 
     /**
      * Teleports a player to the spawn of the named world.
-     * The world must be OPEN or LOCKED. If it is marked open in the DB but not
+     * The world must be OPEN or LOCKED. If it is marked open in its record but not
      * actually loaded (e.g. after a server restart), it is auto-loaded first.
      */
     public void teleport(@NotNull Player player, @NotNull String name) throws StorageException {
@@ -292,11 +291,11 @@ public class WorldService {
 
         World world = Bukkit.getWorld(meta.getFolderName());
         if (world == null) {
-            // DB says OPEN/LOCKED but Bukkit doesn't have it — recover by loading it now.
+            // The record says OPEN or LOCKED but the world is not loaded - recover by loading it now.
             // This can happen after a server restart since Blueprint worlds aren't in
             // server.properties and won't auto-load with Bukkit.
             if (!Bukkit.isPrimaryThread()) {
-                // Must load on main thread; schedule and abort this call — the player
+                // Must load on main thread; schedule and abort this call - the player
                 // should re-issue the command. We inform them below.
                 plugin.getServer().getScheduler().runTask(plugin, () -> loadBukkitWorld(meta));
                 throw new IllegalStateException("World '" + name + "' was loading, try again in a moment.");
@@ -439,16 +438,17 @@ public class WorldService {
         }
     }
 
+    /** Finds the folder holding a world's region data, whether or not the world is loaded. */
     public @NotNull Path resolveWorldPath(@NotNull WorldMetadata meta) {
         if (isReservedName(meta.getFolderName())) {
             throw new IllegalStateException("'" + meta.getName() + "' is one of the server's own worlds.");
         }
         World world = Bukkit.getWorld(meta.getFolderName());
         if (world != null) {
-            // Authoritative path when loaded — Paper may have migrated the folder.
+            // Authoritative path when loaded - Paper may have migrated the folder.
             return world.getWorldFolder().toPath().toAbsolutePath().normalize();
         }
-        // For closed worlds: Paper migrates to the dimension path even with world-container set.
+        // A closed world cannot be asked, so look where Paper 26 keeps it first.
         Path dimensionPath = computeDimensionPath(meta.getFolderName());
         if (!hasRegionData(dimensionPath)) {
             // Worlds not migrated yet, and servers without the dimension layout, keep their files directly in the container.
@@ -474,7 +474,7 @@ public class WorldService {
     private @NotNull World createBukkitWorld(@NotNull String folderName) {
         Path flatPath      = new File(Bukkit.getWorldContainer(), folderName).toPath().toAbsolutePath().normalize();
         Path dimensionPath = computeDimensionPath(folderName);
-        Path recordFile    = flatPath.resolve("blueprint.yml");
+        Path recordFile    = flatPath.resolve(YamlBlueprintStorage.RECORD_FILE);
         byte[] record      = null;
         try {
             if (Files.exists(recordFile)) record = Files.readAllBytes(recordFile);
@@ -529,6 +529,16 @@ public class WorldService {
             if (Files.isDirectory(from) && !Files.exists(to)) {
                 Files.createDirectories(dimensionPath);
                 moveFolder(from, to);
+            } else if (folder.equals("snapshots") && Files.isDirectory(from)) {
+                // An earlier attempt moved the older snapshots and then failed: add the newer ones.
+                List<Path> snapshots;
+                try (Stream<Path> files = Files.list(from)) {
+                    snapshots = files.toList();
+                }
+                for (Path snapshot : snapshots) {
+                    Path target = to.resolve(snapshot.getFileName());
+                    if (!Files.exists(target)) moveFolder(snapshot, target);
+                }
             }
         }
     }
@@ -554,33 +564,32 @@ public class WorldService {
         World world = createBukkitWorld(meta.getFolderName());
         applyBuildWorldRules(world);
 
-        // Determine "new" from the ACTUAL storage folder (not the computed path).
-        // Paper may map blueprint/<name> to world/dimensions/minecraft/blueprint/<name>/,
-        // which would make the computed-path level.dat check always return isNew=true
-        // even for worlds with 200MB of existing region data.
+        // Ask the loaded world where its files are instead of working the path out: a wrong guess
+        // would treat an existing build as new and place a platform in it.
         Path actualFolder = world.getWorldFolder().toPath().toAbsolutePath().normalize();
         boolean isNew = !Files.isDirectory(actualFolder.resolve("region"));
         logger.info("[Blueprint] loadBukkitWorld '" + meta.getName() + "'"
                 + " actual=" + actualFolder + " isNew=" + isNew);
 
         if (isNew) {
-            world.setSpawnLocation(0, 65, 0);
+            world.setSpawnLocation(0, PLATFORM_Y + 1, 0);
             generateSpawnPlatform(world);
         }
         world.save();
     }
 
+    /** Places a 3x3 glass floor, so players do not fall when they first enter an empty world. */
     private void generateSpawnPlatform(@NotNull World world) {
         for (int x = -1; x <= 1; x++) {
             for (int z = -1; z <= 1; z++) {
-                world.getBlockAt(x, 64, z).setType(Material.GLASS);
+                world.getBlockAt(x, PLATFORM_Y, z).setType(Material.GLASS);
             }
         }
     }
 
     /**
-     * Applies build-server world rules: disables mob spawning and weather changes
-     * so freshly loaded or newly created worlds are immediately safe to build in.
+     * Makes a world safe to build in: no natural mobs, no mob griefing, and always noon.
+     * Applied on every load, so it overrides game rules changed by hand.
      * <strong>Must be called on the main thread.</strong>
      */
     private void applyBuildWorldRules(@NotNull World world) {
@@ -596,7 +605,7 @@ public class WorldService {
         world.setGameRule(org.bukkit.GameRule.MOB_GRIEFING, false);
         // Lock build worlds to permanent day
         world.setGameRule(org.bukkit.GameRule.DO_DAYLIGHT_CYCLE, false);
-        world.setTime(6000); // noon
+        world.setTime(NOON);
         // Suppress advancement chat announcements in build worlds
         world.setGameRule(org.bukkit.GameRule.ANNOUNCE_ADVANCEMENTS, false);
     }
@@ -612,7 +621,7 @@ public class WorldService {
         if (config.isCloseOnRestart()) {
             int count = 0;
             for (WorldMetadata meta : all) {
-                if (meta.getStatus() == WorldStatus.OPEN || meta.getStatus() == WorldStatus.LOCKED) {
+                if (meta.getStatus().isLoaded()) {
                     meta.setStatus(WorldStatus.CLOSED);
                     meta.markClosed();
                     storage.saveWorld(meta);
@@ -627,7 +636,7 @@ public class WorldService {
 
         int count = 0;
         for (WorldMetadata meta : all) {
-            if (meta.getStatus() == WorldStatus.OPEN || meta.getStatus() == WorldStatus.LOCKED) {
+            if (meta.getStatus().isLoaded()) {
                 try {
                     loadBukkitWorld(meta);
                     count++;
@@ -690,7 +699,7 @@ public class WorldService {
 
     /**
      * Renames a managed world: evacuates players, renames the world folder on disk,
-     * updates the DB record (and all snapshot references) atomically, then reloads
+     * updates its record (and all snapshot references) atomically, then reloads
      * the world if it was previously open.
      *
      * <p>Designed to be called from a background thread; Bukkit operations are

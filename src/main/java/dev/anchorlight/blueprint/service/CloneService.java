@@ -4,6 +4,7 @@ import dev.anchorlight.blueprint.BlueprintPlugin;
 import dev.anchorlight.blueprint.config.BlueprintConfig;
 import dev.anchorlight.blueprint.database.BlueprintStorage;
 import dev.anchorlight.blueprint.database.StorageException;
+import dev.anchorlight.blueprint.database.YamlBlueprintStorage;
 import dev.anchorlight.blueprint.model.AuditAction;
 import dev.anchorlight.blueprint.model.WorldMetadata;
 import dev.anchorlight.blueprint.model.WorldStatus;
@@ -31,7 +32,7 @@ import java.util.logging.Logger;
  *   <li>Validate source exists, target does not.</li>
  *   <li>Close source world if open (main thread).</li>
  *   <li>Copy world folder on the IO executor (async).</li>
- *   <li>Remove uid.dat and session.lock from clone.</li>
+ *   <li>Remove the copied world ID, so Paper accepts the clone as a separate world.</li>
  *   <li>Register clone metadata in storage.</li>
  *   <li>Optionally load clone on main thread.</li>
  * </ol>
@@ -91,8 +92,7 @@ public class CloneService {
                 return future;
             }
 
-            boolean sourceWasOpen = sourceMeta.getStatus() == WorldStatus.OPEN
-                    || sourceMeta.getStatus() == WorldStatus.LOCKED;
+            boolean sourceWasOpen = sourceMeta.getStatus().isLoaded();
 
             // Close source on main thread before copying
             plugin.getServer().getScheduler().runTask(plugin, () -> {
@@ -101,10 +101,7 @@ public class CloneService {
                     // Capture the authoritative source folder BEFORE unloading.
                     Path sourceActualPath = worldService.resolveWorldPath(sourceMeta);
 
-                    // Probe the target world to discover where Paper will actually store
-                    // it. WorldCreator("blueprint/<name>") maps to a Paper dimension path
-                    // (e.g. world/dimensions/minecraft/blueprint/<name>/) that differs from
-                    // the computed Bukkit.getWorldContainer()+"/blueprint/<name>" path.
+                    // Ask Paper where it will store the clone, as the location depends on its version.
                     Path targetActualPath = probeTargetPath(targetName);
                     createdTarget[0] = targetActualPath;
 
@@ -135,10 +132,8 @@ public class CloneService {
     }
 
     /**
-     * Discovers the actual on-disk path Paper will use for a new target world by
-     * briefly creating and immediately unloading it (save=false so no chunk data
-     * is written). Paper may route "blueprint/&lt;name&gt;" through its dimension
-     * storage rather than the world container root.
+     * Finds out where Paper will store a new world by briefly creating it and unloading it
+     * again without saving.
      *
      * <strong>Must be called on the main thread.</strong>
      */
@@ -178,11 +173,11 @@ public class CloneService {
         logger.info("[Blueprint] Cloning '" + sourceMeta.getName() + "' -> '" + targetName + "'...");
 
         // Snapshots and the metadata record belong to the source world only.
-        FileUtil.copyDirectory(sourceDir, targetDir, List.of("snapshots", "blueprint.yml"));
+        FileUtil.copyDirectory(sourceDir, targetDir, List.of("snapshots", YamlBlueprintStorage.RECORD_FILE));
 
-        // Remove files that must not be shared between worlds.
-        // level.dat contains the world UUID — Paper 1.21 uses it to detect duplicates,
-        // so it must be deleted from the clone so Paper regenerates a fresh identity.
+        // Remove what identifies the source world. Paper refuses to load two worlds with the same
+        // ID, and creates a new one when it is missing. Which of these files exist depends on the
+        // Paper version.
         FileUtil.deleteIfExists(targetDir.resolve("uid.dat"));
         FileUtil.deleteIfExists(targetDir.resolve("session.lock"));
         FileUtil.deleteIfExists(targetDir.resolve("level.dat"));

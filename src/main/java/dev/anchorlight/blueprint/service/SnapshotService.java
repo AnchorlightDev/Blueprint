@@ -4,10 +4,10 @@ import dev.anchorlight.blueprint.BlueprintPlugin;
 import dev.anchorlight.blueprint.config.BlueprintConfig;
 import dev.anchorlight.blueprint.database.BlueprintStorage;
 import dev.anchorlight.blueprint.database.StorageException;
+import dev.anchorlight.blueprint.database.YamlBlueprintStorage;
 import dev.anchorlight.blueprint.model.AuditAction;
 import dev.anchorlight.blueprint.model.SnapshotMetadata;
 import dev.anchorlight.blueprint.model.WorldMetadata;
-import dev.anchorlight.blueprint.model.WorldStatus;
 import dev.anchorlight.blueprint.util.FileUtil;
 import org.bukkit.Bukkit;
 import org.jetbrains.annotations.NotNull;
@@ -37,10 +37,9 @@ public class SnapshotService {
             DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss").withZone(ZoneOffset.UTC);
 
     private static final String SNAPSHOTS_DIR = "snapshots";
-    private static final String METADATA_FILE = "blueprint.yml";
 
     /** Never part of a snapshot: other snapshots, and Blueprint's own record of the world. */
-    private static final List<String> NOT_WORLD_DATA = List.of(SNAPSHOTS_DIR, METADATA_FILE);
+    private static final List<String> NOT_WORLD_DATA = List.of(SNAPSHOTS_DIR, YamlBlueprintStorage.RECORD_FILE);
 
     private final BlueprintPlugin plugin;
     private final BlueprintStorage storage;
@@ -88,7 +87,7 @@ public class SnapshotService {
             }
 
             String snapshotId = "snap-" + SNAP_FMT.format(Instant.now());
-            boolean wasOpen   = meta.getStatus() == WorldStatus.OPEN || meta.getStatus() == WorldStatus.LOCKED;
+            boolean wasOpen   = meta.getStatus().isLoaded();
 
             // Must run on main thread: get world folder before unloading, then unload.
             plugin.getServer().getScheduler().runTask(plugin, () -> {
@@ -199,7 +198,7 @@ public class SnapshotService {
                 return future;
             }
 
-            boolean wasOpen = meta.getStatus() == WorldStatus.OPEN || meta.getStatus() == WorldStatus.LOCKED;
+            boolean wasOpen = meta.getStatus().isLoaded();
 
             // Unload on main thread
             plugin.getServer().getScheduler().runTask(plugin, () -> {
@@ -283,14 +282,12 @@ public class SnapshotService {
         // Reload world on main thread if it was open
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             try {
-                boolean reloadSuccess = false;
                 if (wasOpen) {
                     worldService.loadBukkitWorld(meta);
                     meta.markOpened(); // status is unchanged, so a LOCKED world stays locked
                     storage.saveWorld(meta);
-                    reloadSuccess = true;
                 }
-                logger.info("[Blueprint] Reload result: " + (wasOpen ? (reloadSuccess ? "RELOADED" : "RELOAD_FAILED") : "NOT_RELOADED"));
+                logger.info("[Blueprint] Reload result: " + (wasOpen ? "RELOADED" : "NOT_RELOADED"));
                 opLocks.unlock(meta.getName());
                 future.complete(null);
             } catch (Exception e) {

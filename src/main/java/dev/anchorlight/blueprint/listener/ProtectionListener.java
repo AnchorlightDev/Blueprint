@@ -56,44 +56,28 @@ public class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
-        if (isLockedForPlayer(event.getBlock().getWorld(), event.getPlayer())) {
-            event.setCancelled(true);
-            sendLocked(event.getPlayer());
-        }
+        denyIfLocked(event, event.getBlock().getWorld(), event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockPlace(BlockPlaceEvent event) {
-        if (isLockedForPlayer(event.getBlock().getWorld(), event.getPlayer())) {
-            event.setCancelled(true);
-            sendLocked(event.getPlayer());
-        }
+        denyIfLocked(event, event.getBlock().getWorld(), event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityDamage(EntityDamageByEntityEvent event) {
         Player player = responsiblePlayer(event.getDamager());
-        if (player == null) return;
-        if (isLockedForPlayer(event.getEntity().getWorld(), player)) {
-            event.setCancelled(true);
-            sendLocked(player);
-        }
+        if (player != null) denyIfLocked(event, event.getEntity().getWorld(), player);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent event) {
-        if (isLockedForPlayer(event.getBlock().getWorld(), event.getPlayer())) {
-            event.setCancelled(true);
-            sendLocked(event.getPlayer());
-        }
+        denyIfLocked(event, event.getBlock().getWorld(), event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
-        if (isLockedForPlayer(event.getBlock().getWorld(), event.getPlayer())) {
-            event.setCancelled(true);
-            sendLocked(event.getPlayer());
-        }
+        denyIfLocked(event, event.getBlock().getWorld(), event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -197,13 +181,8 @@ public class ProtectionListener implements Listener {
 
     private boolean isWorldLocked(@NotNull World world) {
         try {
-            // Try to match world folder name to a Blueprint world
-            // In modern Paper, world.getName() usually returns the folder name relative to container
-            String folderName = world.getName();
-
-            // For worlds in a container, Paper might name them like "blueprint/worldname"
-            // storage.getWorldByFolder(folderName) should handle this if folderName is "container/world"
-            WorldMetadata meta = storage.getWorldByFolder(folderName);
+            // A Blueprint world's Bukkit name is also the name of its folder.
+            WorldMetadata meta = storage.getWorldByFolder(world.getName());
             return meta != null && meta.getStatus() == WorldStatus.LOCKED;
         } catch (StorageException e) {
             logger.warning("[Blueprint] ProtectionListener storage error: " + e.getMessage());

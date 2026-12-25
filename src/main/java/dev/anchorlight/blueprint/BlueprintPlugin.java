@@ -24,16 +24,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Blueprint – modern build-server world management plugin for Paper.
+ * Blueprint - modern build-server world management plugin for Paper.
  *
  * <p>Bootstrap order:
  * <ol>
  *   <li>Save default config</li>
  *   <li>Initialize storage</li>
- *   <li>Redirect world container to blueprint/ subfolder (via reflection)</li>
+ *   <li>Check that the world container is the blueprint/ folder, and warn if not</li>
  *   <li>Initialize services</li>
  *   <li>Register commands</li>
  *   <li>Register listeners</li>
+ *   <li>Load the worlds that were open before the restart</li>
+ *   <li>Check for updates in the background</li>
  * </ol>
  */
 public class BlueprintPlugin extends JavaPlugin {
@@ -218,7 +220,7 @@ public class BlueprintPlugin extends JavaPlugin {
     /**
      * Returns the Bukkit folder name for a Blueprint world.
      * With {@code settings.world-container: blueprint} in bukkit.yml, this is
-     * the plain world name — Bukkit maps it to {@code blueprint/<name>/} on disk.
+     * the plain world name - Bukkit maps it to {@code blueprint/<name>/} on disk.
      */
     public String worldFolderName(String name) {
         return name;

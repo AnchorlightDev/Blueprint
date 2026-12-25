@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.2.0 - 2026-12-26
 
 **Back up your server before upgrading.** This version supports Paper 26.3 only, which needs Java 25.
 

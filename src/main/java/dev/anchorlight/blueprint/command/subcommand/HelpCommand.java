@@ -20,7 +20,7 @@ public class HelpCommand implements SubCommand {
     }
 
     @Override public @NotNull String getName() { return "help"; }
-    @Override public @NotNull String getUsage() { return "help [page]"; }
+    @Override public @NotNull String getUsage() { return "help"; }
     @Override public @NotNull String getDescription() { return "Show this help menu"; }
     @Override public @NotNull String getPermission() { return "blueprint.command.help"; }
 

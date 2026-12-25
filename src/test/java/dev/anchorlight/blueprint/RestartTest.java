@@ -47,6 +47,19 @@ class RestartTest extends PluginTestBase {
         assertEquals("older build", built("old"));
     }
 
+    /** An earlier attempt to open the world moved its snapshots, then failed; another was taken since. */
+    @Test
+    void retryingAnInterruptedUpgradeKeepsEverySnapshot() throws IOException {
+        Files.createDirectories(server.dimension("shut").resolve("snapshots/snap-1"));
+        Files.createDirectories(container.resolve("shut/snapshots/snap-2"));
+        Files.writeString(container.resolve("shut/level.dat"), "level");
+
+        run("open shut", "is now open");
+
+        assertTrue(Files.exists(server.dimension("shut").resolve("snapshots/snap-1")));
+        assertTrue(Files.exists(server.dimension("shut").resolve("snapshots/snap-2")));
+    }
+
     @Test
     void oneBrokenWorldDoesNotStopTheOthersOrThePlugin() {
         assertTrue(plugin.isEnabled());

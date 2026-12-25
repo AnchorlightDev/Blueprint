@@ -7,8 +7,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Prevents concurrent destructive operations (clone, snapshot restore, delete)
- * from running on the same world simultaneously.
+ * Stops two file operations (clone, snapshot, restore, rename, delete) from running on the
+ * same world at once. Not related to {@code /bp lock}, which stops players editing a world.
  *
  * <p>Operations must call {@link #tryLock(String)} before starting and
  * {@link #unlock(String)} in a finally block when done.</p>

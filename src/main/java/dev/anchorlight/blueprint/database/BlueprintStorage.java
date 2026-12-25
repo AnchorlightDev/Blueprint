@@ -15,10 +15,10 @@ import java.util.UUID;
  */
 public interface BlueprintStorage {
 
-    /** Create tables if they do not already exist. */
+    /** Prepares the storage for use. Does nothing for YAML. */
     void initializeSchema() throws StorageException;
 
-    /** Close underlying connection pool. */
+    /** Releases anything the storage holds open. Does nothing for YAML. */
     void close();
 
     // ── World operations ──────────────────────────────────────────────────
@@ -31,14 +31,14 @@ public interface BlueprintStorage {
 
     List<WorldMetadata> listWorlds(int page, int pageSize) throws StorageException;
 
-    /** Returns every world record with no pagination — used for startup recovery. */
+    /** Returns every world record with no pagination - used for startup recovery. */
     List<WorldMetadata> listAllWorlds() throws StorageException;
 
     void deleteWorld(@NotNull String name) throws StorageException;
 
     /**
-     * Atomically renames a world record and updates all snapshot references to the new name.
-     * Executes in a single SQLite transaction.
+     * Moves a world's record, including its snapshot list, to a new name and folder.
+     * Does not move the world's own files.
      */
     void renameWorld(@NotNull String oldName, @NotNull String newName, @NotNull String newFolderName)
             throws StorageException;

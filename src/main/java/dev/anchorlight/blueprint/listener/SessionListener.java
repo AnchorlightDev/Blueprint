@@ -51,7 +51,7 @@ public class SessionListener implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
 
-        // Delay one tick — player position is committed to the world by then
+        // Delay one tick - player position is committed to the world by then
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (!player.isOnline()) return;
 
@@ -74,7 +74,7 @@ public class SessionListener implements Listener {
 
     /**
      * Returns true if the given Bukkit world is managed by Blueprint.
-     * World names are plain strings with no fixed prefix, so confirmation via DB is required.
+     * World names are plain strings with no fixed prefix, so check Blueprint's records.
      */
     private boolean isBlueprintWorld(@NotNull World world) {
         String folderName = world.getName();

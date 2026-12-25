@@ -29,6 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 import java.util.logging.Logger;
 
 /**
@@ -72,6 +73,10 @@ public class WorldService {
         if (!config.isValidWorldName(name)) {
             throw new IllegalArgumentException("Invalid world name: " + name);
         }
+        if (isReservedName(name)) {
+            throw new IllegalArgumentException("'" + name + "' is reserved for the server's own worlds.");
+        }
+        requireNotBusy(name);
         if (storage.getWorld(name) != null) {
             throw new IllegalArgumentException("World '" + name + "' is already registered in Blueprint.");
         }
@@ -92,6 +97,8 @@ public class WorldService {
         // Data confirmed — load the world, register in DB, apply rules
         World world = Bukkit.getWorld(folderName);
         if (world == null) {
+            // A copied world carries the original's uid.dat, which makes Bukkit reject it as a duplicate.
+            deleteUidFiles(folderName);
             WorldCreator creator = new WorldCreator(folderName)
                     .generator(new VoidGenerator())
                     .generateStructures(false);
@@ -152,12 +159,13 @@ public class WorldService {
      * dimensions directory: blueprint/world/dimensions/minecraft/&lt;name&gt;/.
      */
     private @NotNull Path computeDimensionPath(@NotNull String folderName) {
-        // Paper migrates blueprint worlds into the primary world's dimensions directory.
+        // Paper migrates blueprint worlds into the primary world's dimensions directory. The primary
+        // world is not necessarily the configured fallback-world, so ask the server for it.
         // Use the world container + main world name directly — NOT mainWorld.getWorldFolder(),
         // which returns the overworld sub-folder (blueprint/world/dimensions/minecraft/overworld/)
         // and would produce a doubled path like .../overworld/dimensions/minecraft/<name>.
         return Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize()
-                .resolve(config.getFallbackWorld())
+                .resolve(Bukkit.getWorlds().get(0).getName())
                 .resolve("dimensions/minecraft")
                 .resolve(folderName);
     }
@@ -182,18 +190,10 @@ public class WorldService {
      * @throws StorageException         on database failure
      */
     public WorldMetadata createWorld(@NotNull String name, @Nullable UUID owner) throws StorageException {
-        if (!config.isValidWorldName(name)) {
-            throw new IllegalArgumentException("Invalid world name: " + name);
-        }
-        if (storage.getWorld(name) != null) {
-            throw new IllegalArgumentException("World already exists: " + name);
-        }
+        requireNameAvailable(name);
+        requireNotBusy(name);
 
-        String folderName  = name;
-        File   worldFolder = new File(Bukkit.getWorldContainer(), folderName);
-        if (worldFolder.exists()) {
-            throw new IllegalArgumentException("World folder already exists on disk: " + folderName);
-        }
+        String folderName = name;
 
         Instant now = Instant.now();
         WorldMetadata meta = new WorldMetadata(name, folderName, owner, WorldStatus.CLOSED, now, now, null, null);
@@ -204,18 +204,23 @@ public class WorldService {
         }
 
         storage.saveWorld(meta);
-        storage.logAudit(AuditAction.CREATE_WORLD, name, owner, "folder=" + folderName);
 
         if (config.isAutoOpenCreatedWorlds()) {
             // World creation must happen on the main thread
             if (Bukkit.isPrimaryThread()) {
-                loadBukkitWorld(meta);
+                try {
+                    loadBukkitWorld(meta);
+                } catch (RuntimeException e) {
+                    storage.deleteWorld(name); // don't leave a record for a world that never existed
+                    throw e;
+                }
             } else {
                 // Schedule on the main thread and wait (we are already async)
                 plugin.getServer().getScheduler().runTask(plugin, () -> loadBukkitWorld(meta));
             }
         }
 
+        storage.logAudit(AuditAction.CREATE_WORLD, name, owner, "folder=" + folderName);
         return meta;
     }
 
@@ -226,9 +231,14 @@ public class WorldService {
      */
     public void openWorld(@NotNull String name) throws StorageException {
         WorldMetadata meta = requireWorld(name);
+        requireNotBusy(name);
 
         if (meta.getStatus() == WorldStatus.OPEN) {
             throw new IllegalStateException("World '" + name + "' is already open.");
+        }
+        if (meta.getStatus() == WorldStatus.LOCKED) {
+            // Opening would silently clear the lock without the unlock permission.
+            throw new IllegalStateException("World '" + name + "' is already open and locked.");
         }
 
         ensureMainThread(() -> loadBukkitWorld(meta));
@@ -244,6 +254,7 @@ public class WorldService {
      */
     public void closeWorld(@NotNull String name) throws StorageException {
         WorldMetadata meta = requireWorld(name);
+        requireNotBusy(name);
 
         if (meta.getStatus() == WorldStatus.CLOSED) {
             throw new IllegalStateException("World '" + name + "' is already closed.");
@@ -264,6 +275,7 @@ public class WorldService {
      */
     public void teleport(@NotNull Player player, @NotNull String name) throws StorageException {
         WorldMetadata meta = requireWorld(name);
+        requireNotBusy(name);
 
         if (meta.getStatus() == WorldStatus.CLOSED) {
             throw new IllegalStateException("World '" + name + "' is closed and must be opened before teleporting.");
@@ -300,6 +312,7 @@ public class WorldService {
      */
     public void lockWorld(@NotNull String name) throws StorageException {
         WorldMetadata meta = requireWorld(name);
+        requireNotBusy(name);
         if (meta.getStatus() == WorldStatus.LOCKED) {
             throw new IllegalStateException("World '" + name + "' is already locked.");
         }
@@ -319,6 +332,7 @@ public class WorldService {
      */
     public void unlockWorld(@NotNull String name) throws StorageException {
         WorldMetadata meta = requireWorld(name);
+        requireNotBusy(name);
         if (meta.getStatus() != WorldStatus.LOCKED) {
             throw new IllegalStateException("World '" + name + "' is not locked.");
         }
@@ -336,6 +350,14 @@ public class WorldService {
      */
     public void deleteWorld(@NotNull String name, @Nullable UUID actor) throws StorageException, IOException {
         WorldMetadata meta = requireWorld(name);
+
+        if (isReservedName(meta.getFolderName())) {
+            // The folder belongs to the server, not to Blueprint: drop the record, never the files.
+            storage.deleteWorld(name);
+            storage.logAudit(AuditAction.DELETE_WORLD, name, actor, "record only, reserved name");
+            logger.warning("[Blueprint] Removed the record for reserved world '" + name + "'; its files were kept.");
+            return;
+        }
 
         // Capture actual path while world may still be loaded, then unload
         Path worldPath = resolveWorldPath(meta);
@@ -368,14 +390,72 @@ public class WorldService {
         return meta;
     }
 
+    /**
+     * Returns true for names that resolve to the server's own dimensions. Paper stores world
+     * {@code <name>} under the key {@code minecraft:<name>}, so a Blueprint world called
+     * "overworld" would share its folder with the main world.
+     */
+    boolean isReservedName(@NotNull String name) {
+        String main = Bukkit.getWorlds().get(0).getName();
+        return Stream.of("overworld", "the_nether", "the_end", main, main + "_nether", main + "_the_end")
+                .anyMatch(name::equalsIgnoreCase);
+    }
+
+    /**
+     * Ensures a new world can be called {@code name} without touching anything that already exists.
+     *
+     * @throws IllegalArgumentException if the name is invalid, reserved, registered or used on disk
+     */
+    void requireNameAvailable(@NotNull String name) throws StorageException {
+        if (!config.isValidWorldName(name)) {
+            throw new IllegalArgumentException("Invalid world name: " + name);
+        }
+        if (isReservedName(name)) {
+            throw new IllegalArgumentException("'" + name + "' is reserved for the server's own worlds.");
+        }
+        if (storage.getWorld(name) != null) {
+            throw new IllegalArgumentException("World already exists: " + name);
+        }
+        if (Bukkit.getWorld(name) != null
+                || new File(Bukkit.getWorldContainer(), name).exists()
+                || Files.exists(computeDimensionPath(name))) {
+            throw new IllegalArgumentException("World folder already exists on disk: " + name);
+        }
+    }
+
+    /** Rejects changes to a world whose files are being copied, restored, renamed or deleted. */
+    private void requireNotBusy(@NotNull String name) {
+        if (opLocks.isLocked(name)) {
+            throw new IllegalStateException("World '" + name + "' is busy. Try again later.");
+        }
+    }
+
     public @NotNull Path resolveWorldPath(@NotNull WorldMetadata meta) {
+        if (isReservedName(meta.getFolderName())) {
+            throw new IllegalStateException("'" + meta.getName() + "' is one of the server's own worlds.");
+        }
         World world = Bukkit.getWorld(meta.getFolderName());
         if (world != null) {
             // Authoritative path when loaded — Paper may have migrated the folder.
             return world.getWorldFolder().toPath().toAbsolutePath().normalize();
         }
         // For closed worlds: Paper migrates to the dimension path even with world-container set.
-        return computeDimensionPath(meta.getFolderName());
+        Path dimensionPath = computeDimensionPath(meta.getFolderName());
+        if (!Files.exists(dimensionPath)) {
+            // Servers without the dimension layout keep the world directly in the container.
+            Path flatPath = new File(Bukkit.getWorldContainer(), meta.getFolderName())
+                    .toPath().toAbsolutePath().normalize();
+            if (hasRegionData(flatPath)) return flatPath;
+        }
+        return dimensionPath;
+    }
+
+    /** Removes uid.dat from both the flat stub folder and the dimension path. */
+    private void deleteUidFiles(@NotNull String folderName) {
+        try {
+            FileUtil.deleteIfExists(new File(Bukkit.getWorldContainer(), folderName).toPath().resolve("uid.dat"));
+            FileUtil.deleteIfExists(computeDimensionPath(folderName).resolve("uid.dat"));
+        } catch (IOException ignored) {}
     }
 
     void loadBukkitWorld(@NotNull WorldMetadata meta) {
@@ -385,36 +465,32 @@ public class WorldService {
             return;
         }
 
-        // Clean up uid.dat from both the flat stub folder and the dimension path.
-        try {
-            FileUtil.deleteIfExists(new File(Bukkit.getWorldContainer(), meta.getFolderName())
-                    .toPath().resolve("uid.dat"));
-            FileUtil.deleteIfExists(computeDimensionPath(meta.getFolderName()).resolve("uid.dat"));
-        } catch (IOException ignored) {}
+        deleteUidFiles(meta.getFolderName());
 
         // Always use VoidGenerator — existing chunks load from region files regardless.
         WorldCreator creator = new WorldCreator(meta.getFolderName())
                 .generator(new VoidGenerator())
                 .generateStructures(false);
         World world = creator.createWorld();
-        if (world != null) {
-            applyBuildWorldRules(world);
-
-            // Determine "new" from the ACTUAL storage folder (not the computed path).
-            // Paper may map blueprint/<name> to world/dimensions/minecraft/blueprint/<name>/,
-            // which would make the computed-path level.dat check always return isNew=true
-            // even for worlds with 200MB of existing region data.
-            Path actualFolder = world.getWorldFolder().toPath().toAbsolutePath().normalize();
-            boolean isNew = !Files.isDirectory(actualFolder.resolve("region"));
-            logger.info("[Blueprint] loadBukkitWorld '" + meta.getName() + "'"
-                    + " actual=" + actualFolder + " isNew=" + isNew);
-
-            if (isNew) {
-                world.setSpawnLocation(0, 65, 0);
-                generateSpawnPlatform(world);
-            }
-            world.save();
+        if (world == null) {
+            throw new IllegalStateException("World '" + meta.getName() + "' could not be loaded.");
         }
+        applyBuildWorldRules(world);
+
+        // Determine "new" from the ACTUAL storage folder (not the computed path).
+        // Paper may map blueprint/<name> to world/dimensions/minecraft/blueprint/<name>/,
+        // which would make the computed-path level.dat check always return isNew=true
+        // even for worlds with 200MB of existing region data.
+        Path actualFolder = world.getWorldFolder().toPath().toAbsolutePath().normalize();
+        boolean isNew = !Files.isDirectory(actualFolder.resolve("region"));
+        logger.info("[Blueprint] loadBukkitWorld '" + meta.getName() + "'"
+                + " actual=" + actualFolder + " isNew=" + isNew);
+
+        if (isNew) {
+            world.setSpawnLocation(0, 65, 0);
+            generateSpawnPlatform(world);
+        }
+        world.save();
     }
 
     private void generateSpawnPlatform(@NotNull World world) {
@@ -475,8 +551,13 @@ public class WorldService {
         int count = 0;
         for (WorldMetadata meta : all) {
             if (meta.getStatus() == WorldStatus.OPEN || meta.getStatus() == WorldStatus.LOCKED) {
-                loadBukkitWorld(meta);
-                count++;
+                try {
+                    loadBukkitWorld(meta);
+                    count++;
+                } catch (RuntimeException e) {
+                    // One broken world must not stop the others, or the plugin, from loading.
+                    logger.severe("[Blueprint] Could not restore world '" + meta.getName() + "': " + e.getMessage());
+                }
             }
         }
         if (count > 0) {
@@ -496,7 +577,7 @@ public class WorldService {
 
         // Move players to fallback world before unloading
         World fallback = Bukkit.getWorld(config.getFallbackWorld());
-        if (fallback == null) fallback = Bukkit.getWorlds().get(0); // last resort
+        if (fallback == null || fallback.equals(world)) fallback = Bukkit.getWorlds().get(0); // last resort
 
         for (Player p : world.getPlayers()) {
             p.teleport(fallback.getSpawnLocation());
@@ -543,23 +624,14 @@ public class WorldService {
      */
     public WorldMetadata renameWorld(@NotNull String oldName, @NotNull String newName, @Nullable UUID actor)
             throws StorageException, IOException {
-        if (!config.isValidWorldName(newName)) {
-            throw new IllegalArgumentException("Invalid world name: " + newName);
-        }
         WorldMetadata meta = requireWorld(oldName);
-        if (storage.getWorld(newName) != null) {
-            throw new IllegalArgumentException("A world named '" + newName + "' already exists.");
-        }
+        requireNameAvailable(newName);
 
         String newFolderName = newName;
         // Capture old actual path before any potential unload (post-migration dimension path)
         Path oldFolder = resolveWorldPath(meta);
-        // New folder will also land at the dimension path after Paper migration
-        Path newFolder = computeDimensionPath(newFolderName);
-
-        if (Files.exists(newFolder)) {
-            throw new IllegalArgumentException("World '" + newName + "' already exists on disk.");
-        }
+        // Keep the renamed world beside the old one, whichever folder layout the server uses
+        Path newFolder = oldFolder.resolveSibling(newFolderName);
 
         boolean wasLoaded = meta.getStatus() != WorldStatus.CLOSED;
 
@@ -568,15 +640,22 @@ public class WorldService {
             runOnMainThreadAndWait(() -> unloadBukkitWorld(meta));
         }
 
-        // ── 2. Rename folder on disk ───────────────────────────────────────
+        // ── 2. Rename folder on disk, then the record and its snapshots ────
+        boolean moved = false;
         try {
-            Files.move(oldFolder, newFolder, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(oldFolder, newFolder);
+            if (Files.exists(oldFolder)) { // absent if the world was never opened
+                moveFolder(oldFolder, newFolder);
+                moved = true;
+            }
+            storage.renameWorld(oldName, newName, newFolderName);
+        } catch (IOException | RuntimeException e) {
+            // Put things back so the world stays usable under its old name
+            if (moved) moveFolder(newFolder, oldFolder);
+            if (wasLoaded) ensureMainThread(() -> loadBukkitWorld(meta));
+            throw e;
         }
 
-        // ── 3. Rename in DB (snapshots updated in the same transaction) ────
-        storage.renameWorld(oldName, newName, newFolderName);
+        // ── 3. Audit ───────────────────────────────────────────────────────
         storage.logAudit(AuditAction.RENAME_WORLD, newName, actor, "renamed-from=" + oldName);
 
         // ── 4. Reload on main thread if it was loaded ──────────────────────
@@ -593,6 +672,14 @@ public class WorldService {
         return newMeta;
     }
 
+    private static void moveFolder(@NotNull Path from, @NotNull Path to) throws IOException {
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(from, to);
+        }
+    }
+
     /**
      * Runs {@code task} on the main thread and blocks the calling thread until it completes.
      * If already on the main thread, runs immediately.
@@ -604,15 +691,22 @@ public class WorldService {
         }
         CompletableFuture<Void> done = new CompletableFuture<>();
         plugin.getServer().getScheduler().runTask(plugin, () -> {
-            task.run();
-            done.complete(null);
+            try {
+                task.run();
+                done.complete(null);
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e); // report it now instead of waiting for the timeout
+            }
         });
         try {
             done.get(30, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted waiting for main-thread task");
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException cause) throw cause;
+            throw new IOException("Main-thread task failed", e.getCause());
+        } catch (TimeoutException e) {
             throw new IOException("Main-thread task did not complete in time: " + e.getMessage());
         }
     }

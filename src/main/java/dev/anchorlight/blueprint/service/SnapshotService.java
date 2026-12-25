@@ -13,8 +13,8 @@ import org.bukkit.Bukkit;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -23,17 +23,24 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 /**
  * Manages snapshot creation, listing, restoration, and deletion.
  *
  * <p>Snapshot folder layout:</p>
- * <pre>plugins/Blueprint/snapshots/&lt;worldName&gt;/&lt;snapshotId&gt;/</pre>
+ * <pre>&lt;world folder&gt;/snapshots/&lt;snapshotId&gt;/</pre>
  */
 public class SnapshotService {
 
     private static final DateTimeFormatter SNAP_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss").withZone(ZoneOffset.UTC);
+
+    private static final String SNAPSHOTS_DIR = "snapshots";
+    private static final String METADATA_FILE = "blueprint.yml";
+
+    /** Never part of a snapshot: other snapshots, and Blueprint's own record of the world. */
+    private static final List<String> NOT_WORLD_DATA = List.of(SNAPSHOTS_DIR, METADATA_FILE);
 
     private final BlueprintPlugin plugin;
     private final BlueprintStorage storage;
@@ -97,8 +104,7 @@ public class SnapshotService {
                         try {
                             doCreateSnapshot(meta, snapshotId, actor, wasOpen, worldPath, future);
                         } catch (Exception e) {
-                            opLocks.unlock(worldName);
-                            future.completeExceptionally(e);
+                            reopenAndFail(meta, wasOpen, future, e);
                         }
                     });
                 } catch (Exception e) {
@@ -106,7 +112,7 @@ public class SnapshotService {
                     future.completeExceptionally(e);
                 }
             });
-        } catch (StorageException e) {
+        } catch (RuntimeException e) { // includes "world not found"
             future.completeExceptionally(e);
         }
 
@@ -122,7 +128,7 @@ public class SnapshotService {
             @NotNull CompletableFuture<SnapshotMetadata> future) throws IOException, StorageException {
 
         Path worldContainer = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
-        Path snapshotsDir   = worldPath.resolve("snapshots");
+        Path snapshotsDir   = worldPath.resolve(SNAPSHOTS_DIR);
         Path snapDir        = snapshotsDir.resolve(snapshotId).normalize();
 
         FileUtil.ensureInsideDirectory(worldContainer, worldPath);
@@ -132,7 +138,7 @@ public class SnapshotService {
         logger.info("[Blueprint] World path: " + worldPath);
         logger.info("[Blueprint] World path size before snapshot: " + FileUtil.directorySize(worldPath) + " bytes");
         logger.info("[Blueprint] Creating snapshot '" + snapshotId + "' for world '" + meta.getName() + "'...");
-        FileUtil.copyDirectory(worldPath, snapDir, List.of("snapshots"));
+        FileUtil.copyDirectory(worldPath, snapDir, NOT_WORLD_DATA);
         logger.info("[Blueprint] Snapshot size after copy: " + FileUtil.directorySize(snapDir) + " bytes");
 
         // Prune oldest snapshots if limit exceeded
@@ -147,9 +153,7 @@ public class SnapshotService {
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             try {
                 if (wasOpen) {
-                    worldService.loadBukkitWorld(meta);
-                    meta.setStatus(WorldStatus.OPEN);
-                    storage.saveWorld(meta);
+                    worldService.loadBukkitWorld(meta); // status is unchanged, so a LOCKED world stays locked
                 }
                 opLocks.unlock(meta.getName());
                 future.complete(snapMeta);
@@ -207,8 +211,7 @@ public class SnapshotService {
                         try {
                             doRestore(meta, snap, actor, wasOpen, worldPath, future);
                         } catch (Exception e) {
-                            opLocks.unlock(worldName);
-                            future.completeExceptionally(e);
+                            reopenAndFail(meta, wasOpen, future, e);
                         }
                     });
                 } catch (Exception e) {
@@ -216,7 +219,7 @@ public class SnapshotService {
                     future.completeExceptionally(e);
                 }
             });
-        } catch (StorageException e) {
+        } catch (RuntimeException e) { // includes "world not found"
             future.completeExceptionally(e);
         }
 
@@ -236,11 +239,16 @@ public class SnapshotService {
         logger.info("[Blueprint] Snapshot ID: " + snap.getSnapshotId());
 
         Path worldContainer = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
-        Path snapshotsDir   = worldPath.resolve("snapshots");
+        Path snapshotsDir   = worldPath.resolve(SNAPSHOTS_DIR);
         Path snapDir        = snapshotsDir.resolve(snap.getSnapshotId()).normalize();
 
         FileUtil.ensureInsideDirectory(worldContainer, worldPath);
         FileUtil.ensureInsideDirectory(worldPath, snapDir);
+
+        // Check before touching the live world: the record can outlive its files.
+        if (!Files.isDirectory(snapDir)) {
+            throw new IllegalStateException("The files for snapshot '" + snap.getSnapshotId() + "' are missing.");
+        }
 
         logger.info("[Blueprint] Snapshot path: " + snapDir);
         logger.info("[Blueprint] World path: " + worldPath);
@@ -252,7 +260,7 @@ public class SnapshotService {
             String backupId = "pre-restore-" + SNAP_FMT.format(Instant.now());
             Path backupDir  = snapshotsDir.resolve(backupId);
             logger.info("[Blueprint] Auto-backup before restore: " + backupId);
-            FileUtil.copyDirectory(worldPath, backupDir, List.of("snapshots"));
+            FileUtil.copyDirectory(worldPath, backupDir, NOT_WORLD_DATA);
 
             SnapshotMetadata backupMeta = new SnapshotMetadata(
                     backupId, meta.getName(), actor, Instant.now(), "auto-backup before restore of " + snap.getSnapshotId());
@@ -261,8 +269,7 @@ public class SnapshotService {
 
         // Replace world folder contents
         logger.info("[Blueprint] Restoring snapshot '" + snap.getSnapshotId() + "' into '" + meta.getName() + "'...");
-        FileUtil.deleteDirectory(worldPath, List.of("snapshots"));
-        FileUtil.copyDirectory(snapDir, worldPath, List.of("snapshots"));
+        replaceWorldContents(snapDir, worldPath, snapshotsDir.resolve(".restoring"));
         logger.info("[Blueprint] World path size after restore: " + FileUtil.directorySize(worldPath) + " bytes");
 
         // Remove world-unique files so Bukkit assigns a fresh UID
@@ -278,8 +285,7 @@ public class SnapshotService {
                 boolean reloadSuccess = false;
                 if (wasOpen) {
                     worldService.loadBukkitWorld(meta);
-                    meta.setStatus(WorldStatus.OPEN);
-                    meta.markOpened();
+                    meta.markOpened(); // status is unchanged, so a LOCKED world stays locked
                     storage.saveWorld(meta);
                     reloadSuccess = true;
                 }
@@ -292,6 +298,52 @@ public class SnapshotService {
                 future.completeExceptionally(e);
             }
         });
+    }
+
+    /**
+     * Replaces the live world files with the snapshot's. The snapshot is copied in full to
+     * {@code staging} first, so running out of disk space cannot leave a half-restored world.
+     */
+    private static void replaceWorldContents(@NotNull Path snapDir, @NotNull Path worldPath, @NotNull Path staging)
+            throws IOException {
+        FileUtil.deleteDirectory(staging); // left over from an interrupted restore
+        try {
+            FileUtil.copyDirectory(snapDir, staging, NOT_WORLD_DATA);
+        } catch (IOException e) {
+            FileUtil.deleteDirectory(staging);
+            throw e;
+        }
+
+        FileUtil.deleteDirectory(worldPath, NOT_WORLD_DATA);
+        List<Path> entries;
+        try (Stream<Path> files = Files.list(staging)) {
+            entries = files.toList();
+        }
+        for (Path entry : entries) {
+            Files.move(entry, worldPath.resolve(entry.getFileName()));
+        }
+        FileUtil.deleteDirectory(staging);
+    }
+
+    /** Reloads a world that was unloaded for an operation that then failed, and reports the failure. */
+    private void reopenAndFail(@NotNull WorldMetadata meta, boolean wasOpen,
+                               @NotNull CompletableFuture<?> future, @NotNull Exception cause) {
+        Runnable finish = () -> {
+            try {
+                if (wasOpen) worldService.loadBukkitWorld(meta);
+            } catch (RuntimeException e) {
+                logger.severe("[Blueprint] Could not reload '" + meta.getName() + "': " + e.getMessage());
+            } finally {
+                opLocks.unlock(meta.getName());
+                future.completeExceptionally(cause);
+            }
+        };
+        try {
+            plugin.getServer().getScheduler().runTask(plugin, finish);
+        } catch (RuntimeException e) { // the plugin is shutting down
+            opLocks.unlock(meta.getName());
+            future.completeExceptionally(cause);
+        }
     }
 
     /**
@@ -314,22 +366,32 @@ public class SnapshotService {
                 return future;
             }
 
+            // The same folder the snapshot was written to, which is not always container/<name>.
+            Path worldPath = worldService.resolveWorldPath(meta);
+
+            // Without the lock, a snapshot could be deleted while it is being restored.
+            if (!opLocks.tryLock(worldName)) {
+                future.completeExceptionally(new IllegalStateException("World '" + worldName + "' is busy."));
+                return future;
+            }
+
             plugin.getIoExecutor().submit(() -> {
                 try {
-                    Path worldPath = new File(Bukkit.getWorldContainer(), meta.getFolderName()).toPath().toAbsolutePath().normalize();
-                    Path snapDir   = worldPath.resolve("snapshots").resolve(snapshotId).normalize();
+                    Path snapDir   = worldPath.resolve(SNAPSHOTS_DIR).resolve(snapshotId).normalize();
                     FileUtil.ensureInsideDirectory(worldPath, snapDir);
                     FileUtil.deleteDirectory(snapDir);
 
                     storage.deleteSnapshot(worldName, snapshotId);
                     storage.logAudit(AuditAction.DELETE_SNAPSHOT, worldName, actor, snapshotId);
                     logger.info("[Blueprint] Deleted snapshot '" + snapshotId + "' for world '" + worldName + "'");
+                    opLocks.unlock(worldName);
                     future.complete(null);
                 } catch (Exception e) {
+                    opLocks.unlock(worldName);
                     future.completeExceptionally(e);
                 }
             });
-        } catch (StorageException e) {
+        } catch (RuntimeException e) { // includes "world not found"
             future.completeExceptionally(e);
         }
 
@@ -346,7 +408,7 @@ public class SnapshotService {
         while (snapshots.size() >= max) {
             SnapshotMetadata oldest = snapshots.get(snapshots.size() - 1);
             try {
-                Path dir = worldPath.resolve("snapshots").resolve(oldest.getSnapshotId()).normalize();
+                Path dir = worldPath.resolve(SNAPSHOTS_DIR).resolve(oldest.getSnapshotId()).normalize();
                 FileUtil.deleteDirectory(dir);
             } catch (IOException e) {
                 logger.warning("[Blueprint] Failed to prune snapshot folder: " + e.getMessage());

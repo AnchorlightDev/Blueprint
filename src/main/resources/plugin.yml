@@ -51,7 +51,7 @@ permissions:
 
   blueprint.command.import:
     description: Import an existing world into Blueprint
-    default: true
+    default: op
 
   blueprint.command.list:
     description: List managed worlds
@@ -87,15 +87,15 @@ permissions:
 
   blueprint.command.snapshot:
     description: Manage world snapshots
-    default: true
+    default: op
 
   blueprint.command.rename:
     description: Rename a build world
-    default: true
+    default: op
 
   blueprint.command.delete:
     description: Delete a build world
-    default: true
+    default: op
 
   blueprint.bypass.lock:
     description: Bypass locked-world protections

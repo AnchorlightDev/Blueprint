@@ -234,8 +234,9 @@ Make a change to `testworld`, create a snapshot, make another change, then:
 ## 17. Permissions
 
 Non-OP player with no Blueprint nodes:
-- [ ] All `/bp` commands return "no permission"
+- [ ] `/bp delete`, `rename`, `import` and `snapshot` return "no permission"
+- [ ] Other `/bp` commands work
 
 Player with only `blueprint.bypass.lock`:
 - [ ] Can edit blocks in a LOCKED world
-- [ ] Cannot run other `/bp` commands
+- [ ] Still cannot run `/bp delete`, `rename`, `import` or `snapshot`

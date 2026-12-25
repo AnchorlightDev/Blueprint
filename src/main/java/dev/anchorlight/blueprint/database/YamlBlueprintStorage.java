@@ -24,6 +24,9 @@ import java.util.stream.Collectors;
  * {@link Bukkit#getWorldContainer()} returns the {@code blueprint/} directory, so
  * world folders are discovered directly as immediate children of that container.</p>
  *
+ * <p>Data methods are synchronized: they are called from the main thread and from background
+ * threads, and most of them read, change and rewrite a file.</p>
+ *
  * <p>Audit logs are stored in {@code plugins/Blueprint/audit.yml}.</p>
  */
 public class YamlBlueprintStorage implements BlueprintStorage {
@@ -47,7 +50,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     // ── World CRUD ─────────────────────────────────────────────────────────
 
     @Override
-    public void saveWorld(@NotNull WorldMetadata meta) throws StorageException {
+    public synchronized void saveWorld(@NotNull WorldMetadata meta) throws StorageException {
         // metadata lives at: blueprint/<folderName>/blueprint.yml
         File worldFolder = worldFolder(meta.getFolderName());
         if (!worldFolder.exists() && !worldFolder.mkdirs()) {
@@ -72,7 +75,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public @Nullable WorldMetadata getWorld(@NotNull String name) throws StorageException {
+    public synchronized @Nullable WorldMetadata getWorld(@NotNull String name) throws StorageException {
         for (WorldMetadata meta : listAllWorlds()) {
             if (meta.getName().equalsIgnoreCase(name)) return meta;
         }
@@ -80,7 +83,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public @Nullable WorldMetadata getWorldByFolder(@NotNull String folderName) throws StorageException {
+    public synchronized @Nullable WorldMetadata getWorldByFolder(@NotNull String folderName) throws StorageException {
         File yamlFile = new File(worldFolder(folderName), "blueprint.yml");
         if (!yamlFile.exists()) return null;
         try {
@@ -91,15 +94,15 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public List<WorldMetadata> listWorlds(int page, int pageSize) throws StorageException {
+    public synchronized List<WorldMetadata> listWorlds(int page, int pageSize) throws StorageException {
         List<WorldMetadata> all = listAllWorlds();
-        int from = (page - 1) * pageSize;
+        long from = (page - 1L) * pageSize; // long: a huge page number must not overflow
         if (from >= all.size()) return Collections.emptyList();
-        return all.subList(from, Math.min(from + pageSize, all.size()));
+        return all.subList((int) from, (int) Math.min(from + pageSize, all.size()));
     }
 
     @Override
-    public List<WorldMetadata> listAllWorlds() throws StorageException {
+    public synchronized List<WorldMetadata> listAllWorlds() throws StorageException {
         // Scan the world container directory (= blueprint/) directly.
         // Each immediate subdirectory with a blueprint.yml is a managed world.
         File containerDir = Bukkit.getWorldContainer();
@@ -122,7 +125,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public void deleteWorld(@NotNull String name) throws StorageException {
+    public synchronized void deleteWorld(@NotNull String name) throws StorageException {
         WorldMetadata meta = getWorld(name);
         if (meta == null) return;
         // Remove the blueprint.yml stub folder that Blueprint created.
@@ -137,7 +140,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public void renameWorld(@NotNull String oldName, @NotNull String newName, @NotNull String newFolderName)
+    public synchronized void renameWorld(@NotNull String oldName, @NotNull String newName, @NotNull String newFolderName)
             throws StorageException {
         WorldMetadata old = getWorld(oldName);
         if (old == null) return;
@@ -165,7 +168,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     // ── Snapshots ──────────────────────────────────────────────────────────
 
     @Override
-    public void saveSnapshot(@NotNull SnapshotMetadata meta) throws StorageException {
+    public synchronized void saveSnapshot(@NotNull SnapshotMetadata meta) throws StorageException {
         WorldMetadata worldMeta = getWorld(meta.getWorldName());
         if (worldMeta == null) return;
 
@@ -186,7 +189,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public List<SnapshotMetadata> listSnapshots(@NotNull String worldName) throws StorageException {
+    public synchronized List<SnapshotMetadata> listSnapshots(@NotNull String worldName) throws StorageException {
         WorldMetadata worldMeta = getWorld(worldName);
         if (worldMeta == null) return Collections.emptyList();
 
@@ -200,7 +203,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public @Nullable SnapshotMetadata getSnapshot(@NotNull String worldName, @NotNull String snapshotId)
+    public synchronized @Nullable SnapshotMetadata getSnapshot(@NotNull String worldName, @NotNull String snapshotId)
             throws StorageException {
         return listSnapshots(worldName).stream()
                 .filter(s -> s.getSnapshotId().equals(snapshotId))
@@ -208,7 +211,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     }
 
     @Override
-    public void deleteSnapshot(@NotNull String worldName, @NotNull String snapshotId) throws StorageException {
+    public synchronized void deleteSnapshot(@NotNull String worldName, @NotNull String snapshotId) throws StorageException {
         WorldMetadata worldMeta = getWorld(worldName);
         if (worldMeta == null) return;
 
@@ -225,7 +228,7 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     // ── Audit ──────────────────────────────────────────────────────────────
 
     @Override
-    public void logAudit(@NotNull AuditAction action, @NotNull String worldName,
+    public synchronized void logAudit(@NotNull AuditAction action, @NotNull String worldName,
                          @Nullable UUID actorUuid, @Nullable String detail) throws StorageException {
         try {
             File auditFile = new File(dataFolder, "audit.yml");
@@ -246,7 +249,6 @@ public class YamlBlueprintStorage implements BlueprintStorage {
         } catch (Exception e) {
             logger.warning("[Blueprint] Failed to write audit log to " + dataFolder.getAbsolutePath()
                     + "/audit.yml: " + e.getMessage());
-            throw new StorageException("Audit log write failed", e);
         }
     }
 

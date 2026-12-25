@@ -19,10 +19,11 @@ import java.util.logging.Logger;
  *
  * <p>Blueprint worlds use a {@link dev.anchorlight.blueprint.util.VoidGenerator void generator},
  * so a player who walks off the spawn platform falls forever. When a player drops below the
- * configured {@code worlds.void-teleport.min-y}, they are teleported back to that world's spawn.</p>
+ * world's minimum build height, they are teleported back to that world's spawn. Builders can
+ * therefore use the full height of the world without being pulled away.</p>
  *
- * <p>Only Blueprint-managed worlds are affected, so the main world and any normal worlds (which
- * have legitimate terrain far below Y=-10) are never touched.</p>
+ * <p>Only Blueprint-managed worlds are affected, so the main world and any normal worlds are
+ * never touched.</p>
  */
 public class VoidTeleportListener implements Listener {
 
@@ -44,12 +45,10 @@ public class VoidTeleportListener implements Listener {
 
         Location to = event.getTo();
         // Cheap early-out: PlayerMoveEvent fires constantly, so do nothing until the player
-        // is actually below the threshold. The (relatively expensive) world lookup below only
-        // runs in that rare case.
-        if (to == null || to.getY() >= config.getVoidTeleportMinY()) return;
-
+        // is actually below the world floor. The (relatively expensive) storage lookup below
+        // only runs in that rare case.
         World world = to.getWorld();
-        if (world == null) return;
+        if (world == null || to.getY() >= world.getMinHeight()) return;
         if (!isBlueprintWorld(world)) return;
 
         Location spawn = world.getSpawnLocation();

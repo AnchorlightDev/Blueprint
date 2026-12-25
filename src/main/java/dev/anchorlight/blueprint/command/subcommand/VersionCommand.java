@@ -26,6 +26,10 @@ public class VersionCommand implements SubCommand {
 
     @Override
     public void execute(@NotNull CommandSender sender, @NotNull String[] args) {
+        if (!sender.hasPermission(getPermission())) {
+            Messages.send(sender, config, Messages.ERROR_NO_PERMISSION);
+            return;
+        }
         String ver = plugin.getDescription().getVersion();
         Messages.send(sender, config,
                 "<aqua>Blueprint <white>v" + ver + " <gray>by <white>Anchorlight");

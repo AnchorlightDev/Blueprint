@@ -55,10 +55,14 @@ public interface BlueprintStorage {
 
     // ── Audit log ─────────────────────────────────────────────────────────
 
+    /**
+     * Appends an audit entry. Best effort: a failure is logged, never thrown, so it cannot
+     * abort a world operation that has already changed files.
+     */
     void logAudit(
             @NotNull AuditAction action,
             @NotNull String worldName,
             @Nullable UUID actorUuid,
             @Nullable String detail
-    ) throws StorageException;
+    );
 }

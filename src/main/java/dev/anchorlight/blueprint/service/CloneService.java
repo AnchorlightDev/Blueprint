@@ -15,10 +15,10 @@ import org.bukkit.WorldCreator;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
@@ -72,22 +72,13 @@ public class CloneService {
 
         CompletableFuture<WorldMetadata> future = new CompletableFuture<>();
 
-        // -- Validation (can run on any thread) --
-        if (!config.isValidWorldName(targetName)) {
-            future.completeExceptionally(new IllegalArgumentException("Invalid target world name: " + targetName));
-            return future;
-        }
-
         try {
             WorldMetadata sourceMeta = storage.getWorld(sourceName);
             if (sourceMeta == null) {
                 future.completeExceptionally(new IllegalArgumentException("Source world not found: " + sourceName));
                 return future;
             }
-            if (storage.getWorld(targetName) != null) {
-                future.completeExceptionally(new IllegalArgumentException("Target world already exists: " + targetName));
-                return future;
-            }
+            worldService.requireNameAvailable(targetName);
 
             // Acquire operation lock on both worlds
             if (!opLocks.tryLock(sourceName)) {
@@ -105,6 +96,7 @@ public class CloneService {
 
             // Close source on main thread before copying
             plugin.getServer().getScheduler().runTask(plugin, () -> {
+                Path[] createdTarget = new Path[1]; // set once the target folder exists and is ours to clean up
                 try {
                     // Capture the authoritative source folder BEFORE unloading.
                     Path sourceActualPath = worldService.resolveWorldPath(sourceMeta);
@@ -114,6 +106,7 @@ public class CloneService {
                     // (e.g. world/dimensions/minecraft/blueprint/<name>/) that differs from
                     // the computed Bukkit.getWorldContainer()+"/blueprint/<name>" path.
                     Path targetActualPath = probeTargetPath(targetName);
+                    createdTarget[0] = targetActualPath;
 
                     if (sourceWasOpen) {
                         worldService.unloadBukkitWorld(sourceMeta);
@@ -124,19 +117,17 @@ public class CloneService {
                         try {
                             performCopy(sourceMeta, sourceActualPath, targetActualPath, targetName, actor, sourceWasOpen, future);
                         } catch (Exception e) {
-                            opLocks.unlock(sourceName);
-                            opLocks.unlock(targetName);
-                            future.completeExceptionally(e);
+                            discardTarget(targetActualPath, targetName);
+                            reopenAndFail(sourceMeta, targetName, sourceWasOpen, future, e);
                         }
                     });
                 } catch (Exception e) {
-                    opLocks.unlock(sourceName);
-                    opLocks.unlock(targetName);
-                    future.completeExceptionally(e);
+                    if (createdTarget[0] != null) discardTarget(createdTarget[0], targetName);
+                    reopenAndFail(sourceMeta, targetName, sourceWasOpen, future, e);
                 }
             });
 
-        } catch (StorageException e) {
+        } catch (RuntimeException e) {
             future.completeExceptionally(e);
         }
 
@@ -158,11 +149,13 @@ public class CloneService {
                 .generateStructures(false);
         World world = creator.createWorld();
         if (world == null) {
-            logger.warning("[Blueprint] probeTargetPath: WorldCreator returned null for '" + targetName + "'; falling back to computed path");
-            return new File(Bukkit.getWorldContainer(), targetFolder).toPath().toAbsolutePath().normalize();
+            throw new IllegalStateException("World '" + targetName + "' could not be created.");
         }
         Path actualPath = world.getWorldFolder().toPath().toAbsolutePath().normalize();
-        Bukkit.unloadWorld(world, false); // discard empty world — copy will overwrite its files
+        // Discard the empty world: the copy will overwrite its files, so it must not stay loaded
+        if (!Bukkit.unloadWorld(world, false)) {
+            throw new IllegalStateException("World '" + targetName + "' could not be prepared for cloning.");
+        }
         logger.info("[Blueprint] Clone target actual path: " + actualPath);
         return actualPath;
     }
@@ -184,7 +177,8 @@ public class CloneService {
 
         logger.info("[Blueprint] Cloning '" + sourceMeta.getName() + "' -> '" + targetName + "'...");
 
-        FileUtil.copyDirectory(sourceDir, targetDir);
+        // Snapshots and the metadata record belong to the source world only.
+        FileUtil.copyDirectory(sourceDir, targetDir, List.of("snapshots", "blueprint.yml"));
 
         // Remove files that must not be shared between worlds.
         // level.dat contains the world UUID — Paper 1.21 uses it to detect duplicates,
@@ -204,14 +198,13 @@ public class CloneService {
 
         logger.info("[Blueprint] Clone complete: '" + targetName + "'");
 
+        // The clone is complete and registered from here on, so a failure must no longer discard it.
         // Re-open source world on main thread if it was open before
         // Then optionally open clone
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
+        Runnable finish = () -> {
             try {
                 if (sourceWasOpen) {
-                    worldService.loadBukkitWorld(sourceMeta);
-                    sourceMeta.setStatus(WorldStatus.OPEN);
-                    storage.saveWorld(sourceMeta);
+                    worldService.loadBukkitWorld(sourceMeta); // status is unchanged, so a LOCKED world stays locked
                 }
 
                 if (config.isAutoOpenClones()) {
@@ -221,14 +214,57 @@ public class CloneService {
                     storage.saveWorld(cloneMeta);
                 }
 
-                opLocks.unlock(sourceMeta.getName());
-                opLocks.unlock(targetName);
+                unlockBoth(sourceMeta, targetName);
                 future.complete(cloneMeta);
             } catch (Exception e) {
-                opLocks.unlock(sourceMeta.getName());
-                opLocks.unlock(targetName);
+                unlockBoth(sourceMeta, targetName);
                 future.completeExceptionally(e);
             }
-        });
+        };
+        try {
+            plugin.getServer().getScheduler().runTask(plugin, finish);
+        } catch (RuntimeException e) { // the plugin is shutting down
+            unlockBoth(sourceMeta, targetName);
+            future.completeExceptionally(e);
+        }
+    }
+
+    private void unlockBoth(@NotNull WorldMetadata sourceMeta, @NotNull String targetName) {
+        opLocks.unlock(sourceMeta.getName());
+        opLocks.unlock(targetName);
+    }
+
+    /**
+     * Removes what a failed clone left behind, so the name can be used again. Safe because
+     * {@link WorldService#requireNameAvailable} proved nothing existed there before the clone.
+     */
+    private void discardTarget(@NotNull Path targetDir, @NotNull String targetName) {
+        try {
+            storage.deleteWorld(targetName);
+            FileUtil.deleteDirectory(targetDir);
+        } catch (IOException | RuntimeException e) {
+            logger.warning("[Blueprint] Could not clean up failed clone '" + targetName + "': " + e.getMessage());
+        }
+    }
+
+    /** Reloads the source world after a failed clone, releases the locks and reports the failure. */
+    private void reopenAndFail(@NotNull WorldMetadata sourceMeta, @NotNull String targetName, boolean sourceWasOpen,
+                               @NotNull CompletableFuture<?> future, @NotNull Exception cause) {
+        Runnable finish = () -> {
+            try {
+                if (sourceWasOpen) worldService.loadBukkitWorld(sourceMeta);
+            } catch (RuntimeException e) {
+                logger.severe("[Blueprint] Could not reload '" + sourceMeta.getName() + "': " + e.getMessage());
+            } finally {
+                unlockBoth(sourceMeta, targetName);
+                future.completeExceptionally(cause);
+            }
+        };
+        try {
+            plugin.getServer().getScheduler().runTask(plugin, finish);
+        } catch (RuntimeException e) { // the plugin is shutting down
+            unlockBoth(sourceMeta, targetName);
+            future.completeExceptionally(cause);
+        }
     }
 }

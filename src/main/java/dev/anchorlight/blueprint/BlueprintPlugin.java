@@ -167,7 +167,7 @@ public class BlueprintPlugin extends JavaPlugin {
      * for {@code /blueprint version}. Uses StoneLib's {@link UpdateChecker}, which never
      * throws and never blocks the main thread; any failure is captured in the result.
      */
-    private void checkForUpdates() {
+    void checkForUpdates() {
         String current = getDescription().getVersion();
         new UpdateChecker("AnchorlightDev", "Blueprint", current).check()
                 .thenAccept(result -> {

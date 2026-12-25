@@ -47,7 +47,13 @@ All commands work with `/bp` too.
 
 ## Permissions
 
-Give `blueprint.admin` for full access. Each command also has its own node (`blueprint.command.<name>`); all default to enabled except `blueprint.bypass.lock` (op only).
+Give `blueprint.admin` for full access. Each command also has its own node (`blueprint.command.<name>`); most are enabled for everyone. These are op only by default:
+
+- `blueprint.command.delete`
+- `blueprint.command.rename`
+- `blueprint.command.import`
+- `blueprint.command.snapshot` (create, list, restore and delete)
+- `blueprint.bypass.lock`
 
 ## Configuration
 

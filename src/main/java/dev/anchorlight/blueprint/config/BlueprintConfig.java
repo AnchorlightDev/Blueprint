@@ -21,7 +21,6 @@ public class BlueprintConfig {
     private final boolean closeOnRestart;
 
     private final boolean voidTeleportEnabled;
-    private final double voidTeleportMinY;
 
     private final boolean snapshotsEnabled;
     private final boolean autoBackupBeforeRestore;
@@ -35,7 +34,7 @@ public class BlueprintConfig {
     public BlueprintConfig(@NotNull FileConfiguration cfg) {
         containerDirectory    = cfg.getString("worlds.container-directory", "blueprint");
         worldFolderPrefix     = cfg.getString("worlds.folder-prefix", "blueprint_");
-        pageSize              = cfg.getInt("worlds.page-size", 10);
+        pageSize              = Math.max(1, cfg.getInt("worlds.page-size", 10));
         fallbackWorld         = cfg.getString("worlds.fallback-world", "world");
         hubWorld              = cfg.getString("worlds.hub-world", fallbackWorld);
         autoOpenCreatedWorlds = cfg.getBoolean("worlds.auto-open-created-worlds", true);
@@ -43,7 +42,6 @@ public class BlueprintConfig {
         closeOnRestart        = cfg.getBoolean("worlds.close-on-restart", false);
 
         voidTeleportEnabled   = cfg.getBoolean("worlds.void-teleport.enabled", true);
-        voidTeleportMinY      = cfg.getDouble("worlds.void-teleport.min-y", -10.0);
 
         snapshotsEnabled           = cfg.getBoolean("snapshots.enabled", true);
         autoBackupBeforeRestore    = cfg.getBoolean("snapshots.auto-backup-before-restore", true);
@@ -67,7 +65,6 @@ public class BlueprintConfig {
     public boolean isCloseOnRestart() { return closeOnRestart; }
 
     public boolean isVoidTeleportEnabled() { return voidTeleportEnabled; }
-    public double getVoidTeleportMinY() { return voidTeleportMinY; }
 
     public boolean isSnapshotsEnabled() { return snapshotsEnabled; }
     public boolean isAutoBackupBeforeRestore() { return autoBackupBeforeRestore; }

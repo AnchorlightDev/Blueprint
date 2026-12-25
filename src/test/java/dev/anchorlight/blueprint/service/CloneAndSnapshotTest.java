@@ -44,6 +44,31 @@ class CloneAndSnapshotTest extends PluginTestBase {
     }
 
     @Test
+    void cloneGetsItsOwnWorldId() {
+        create("castle");
+        run("clone castle fort", "Clone complete");
+        assertNotEquals(server.getWorld("castle").getUID(), server.getWorld("fort").getUID());
+    }
+
+    /** Clones made before the ID was reset still share it with their source. */
+    @Test
+    void worldWithADuplicateIdIsRepairedWhenOpened() throws IOException {
+        create("castle");
+        create("fort");
+        build("fort", "walls");
+        run("close fort", "closed.");
+        server.getWorld("castle").save();
+        String id = "data/paper/metadata.dat";
+        Files.copy(server.dimension("castle").resolve(id), server.dimension("fort").resolve(id),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+        run("open fort", "is now open");
+
+        assertNotEquals(server.getWorld("castle").getUID(), server.getWorld("fort").getUID());
+        assertEquals("walls", built("fort"));
+    }
+
+    @Test
     void cloneKeepsTheSourceLocked() {
         create("castle");
         run("lock castle", "locked");
@@ -139,13 +164,22 @@ class CloneAndSnapshotTest extends PluginTestBase {
     }
 
     @Test
-    void oldestSnapshotIsPruned() throws InterruptedException {
+    void snapshotsTakenInTheSameSecondStaySeparate() throws IOException {
+        create("castle");
+        build("castle", "first");
+        String first = snapshot("castle");
+        build("castle", "second");
+        String second = snapshot("castle");
+        assertNotEquals(first, second);
+        assertEquals("first", Files.readString(snapshotDir("castle", first).resolve("region/r.0.0.mca")));
+    }
+
+    @Test
+    void oldestSnapshotIsPruned() {
         create("castle");
         String oldest = snapshot("castle");
-        for (int i = 0; i < 2; i++) {
-            Thread.sleep(1100); // snapshot IDs have one-second resolution
-            snapshot("castle");
-        }
+        snapshot("castle");
+        snapshot("castle");
         assertEquals(2, storage.listSnapshots("castle").size());
         assertFalse(Files.exists(snapshotDir("castle", oldest)));
     }

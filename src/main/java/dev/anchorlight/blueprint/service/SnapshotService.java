@@ -121,7 +121,7 @@ public class SnapshotService {
 
     private void doCreateSnapshot(
             @NotNull WorldMetadata meta,
-            @NotNull String snapshotId,
+            @NotNull String baseId,
             @Nullable UUID actor,
             boolean wasOpen,
             @NotNull Path worldPath,
@@ -129,6 +129,7 @@ public class SnapshotService {
 
         Path worldContainer = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
         Path snapshotsDir   = worldPath.resolve(SNAPSHOTS_DIR);
+        String snapshotId   = unusedId(snapshotsDir, baseId);
         Path snapDir        = snapshotsDir.resolve(snapshotId).normalize();
 
         FileUtil.ensureInsideDirectory(worldContainer, worldPath);
@@ -257,7 +258,7 @@ public class SnapshotService {
 
         // Auto-backup before restoring
         if (config.isAutoBackupBeforeRestore()) {
-            String backupId = "pre-restore-" + SNAP_FMT.format(Instant.now());
+            String backupId = unusedId(snapshotsDir, "pre-restore-" + SNAP_FMT.format(Instant.now()));
             Path backupDir  = snapshotsDir.resolve(backupId);
             logger.info("[Blueprint] Auto-backup before restore: " + backupId);
             FileUtil.copyDirectory(worldPath, backupDir, NOT_WORLD_DATA);
@@ -298,6 +299,13 @@ public class SnapshotService {
                 future.completeExceptionally(e);
             }
         });
+    }
+
+    /** IDs only have one-second resolution, so a second snapshot in that time needs a suffix. */
+    private static @NotNull String unusedId(@NotNull Path snapshotsDir, @NotNull String baseId) {
+        String id = baseId;
+        for (int n = 2; Files.exists(snapshotsDir.resolve(id)); n++) id = baseId + "-" + n;
+        return id;
     }
 
     /**

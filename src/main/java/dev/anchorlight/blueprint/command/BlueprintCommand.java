@@ -7,6 +7,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.util.StringUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -79,8 +80,9 @@ public class BlueprintCommand implements CommandExecutor, TabCompleter {
 
         if (args.length > 1) {
             SubCommand sub = subCommandMap.get(args[0].toLowerCase());
-            if (sub != null) {
-                return sub.tabComplete(sender, Arrays.copyOfRange(args, 1, args.length));
+            if (sub != null && (sub.getPermission().isEmpty() || sender.hasPermission(sub.getPermission()))) {
+                List<String> options = sub.tabComplete(sender, Arrays.copyOfRange(args, 1, args.length));
+                return StringUtil.copyPartialMatches(args[args.length - 1], options, new ArrayList<>());
             }
         }
 

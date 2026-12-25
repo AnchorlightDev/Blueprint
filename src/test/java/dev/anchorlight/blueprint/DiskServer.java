@@ -1,5 +1,6 @@
 package dev.anchorlight.blueprint;
 
+import dev.anchorlight.blueprint.util.FileUtil;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.mockbukkit.mockbukkit.ServerMock;
@@ -11,7 +12,9 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * A mock server whose worlds have real folders, laid out the way Paper does it:
@@ -51,9 +54,28 @@ public class DiskServer extends ServerMock {
         if (Set.of("overworld", "the_nether", "the_end").contains(name)) {
             throw new IllegalArgumentException("Cannot create a world with key minecraft:" + name);
         }
+        migrateFlatFolder(name);
         DiskWorld world = new DiskWorld(name, dimension(name));
+        // Paper refuses a world whose stored ID belongs to another loaded world
+        if (getWorlds().stream().anyMatch(other -> other.getUID().equals(world.getUID()))) return null;
         addWorld(world);
         return world;
+    }
+
+    /** Like Paper: only folders with a level.dat are migrated, and then the whole folder is deleted. */
+    private void migrateFlatFolder(String name) {
+        Path flat = container.resolve(name);
+        if (!Files.exists(flat.resolve("level.dat"))) return;
+        try {
+            for (String part : List.of("region", "entities", "poi")) {
+                if (Files.isDirectory(flat.resolve(part))) {
+                    FileUtil.copyDirectory(flat.resolve(part), dimension(name).resolve(part));
+                }
+            }
+            FileUtil.deleteDirectory(flat);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Override
@@ -65,17 +87,21 @@ public class DiskServer extends ServerMock {
 
     public static class DiskWorld extends WorldMock {
         private final Path folder;
+        private final UUID id;
 
         DiskWorld(String name, Path folder) {
             super(new WorldCreator(name));
             this.folder = folder;
             try {
                 Files.createDirectories(folder);
+                Path idFile = folder.resolve("data/paper/metadata.dat");
+                this.id = Files.exists(idFile) ? UUID.fromString(Files.readString(idFile)) : UUID.randomUUID();
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         }
 
+        @Override public UUID getUID() { return id == null ? super.getUID() : id; }
         @Override public File getWorldFolder() { return folder.toFile(); }
         @Override public void setSpawnFlags(boolean monsters, boolean animals) {}
 
@@ -85,6 +111,9 @@ public class DiskServer extends ServerMock {
             try {
                 Files.createDirectories(region.getParent());
                 if (!Files.exists(region)) Files.writeString(region, "empty");
+                Path idFile = folder.resolve("data/paper/metadata.dat");
+                Files.createDirectories(idFile.getParent());
+                Files.writeString(idFile, id.toString());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

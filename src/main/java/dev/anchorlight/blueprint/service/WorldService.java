@@ -38,6 +38,9 @@ import java.util.logging.Logger;
  */
 public class WorldService {
 
+    /** Where Paper 26+ keeps a world's unique ID, relative to the world folder. */
+    static final String PAPER_ID_FILE = "data/paper/metadata.dat";
+
     private final BlueprintPlugin plugin;
     private final BlueprintStorage storage;
     private final BlueprintConfig config;
@@ -84,7 +87,14 @@ public class WorldService {
         String folderName = name;
         // Look for world data in the world container — search case-insensitively on disk
         // since the folder may have been created with mixed case (e.g. CFCHubExpansion).
-        Path importPath = findImportFolder(name);
+        Path importPath    = findImportFolder(name);
+        Path dimensionPath = computeDimensionPath(folderName);
+        if (hasRegionData(dimensionPath)) {
+            if (importPath != null) {
+                throw new IllegalArgumentException("World folder already exists on disk: " + name);
+            }
+            importPath = dimensionPath; // already in place, e.g. an earlier import failed after moving it
+        }
 
         if (importPath == null) {
             Path expected = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize().resolve(name);
@@ -94,18 +104,17 @@ public class WorldService {
                     + "\nthen run /bp import " + name + " again.");
         }
 
+        try {
+            // A record copied along with the folder describes the original world, not this one.
+            FileUtil.deleteIfExists(importPath.resolve("blueprint.yml"));
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not prepare '" + name + "' for import: " + e.getMessage());
+        }
+
         // Data confirmed — load the world, register in DB, apply rules
         World world = Bukkit.getWorld(folderName);
         if (world == null) {
-            // A copied world carries the original's uid.dat, which makes Bukkit reject it as a duplicate.
-            deleteUidFiles(folderName);
-            WorldCreator creator = new WorldCreator(folderName)
-                    .generator(new VoidGenerator())
-                    .generateStructures(false);
-            world = creator.createWorld();
-            if (world == null) {
-                throw new IllegalStateException("Could not load world '" + name + "' — WorldCreator returned null.");
-            }
+            world = createBukkitWorld(folderName);
         }
 
         Instant now = Instant.now();
@@ -441,8 +450,8 @@ public class WorldService {
         }
         // For closed worlds: Paper migrates to the dimension path even with world-container set.
         Path dimensionPath = computeDimensionPath(meta.getFolderName());
-        if (!Files.exists(dimensionPath)) {
-            // Servers without the dimension layout keep the world directly in the container.
+        if (!hasRegionData(dimensionPath)) {
+            // Worlds not migrated yet, and servers without the dimension layout, keep their files directly in the container.
             Path flatPath = new File(Bukkit.getWorldContainer(), meta.getFolderName())
                     .toPath().toAbsolutePath().normalize();
             if (hasRegionData(flatPath)) return flatPath;
@@ -458,6 +467,83 @@ public class WorldService {
         } catch (IOException ignored) {}
     }
 
+    /**
+     * Has Bukkit load (or create) the world, first moving files that Paper's own migration of flat
+     * world folders would skip or delete.
+     */
+    private @NotNull World createBukkitWorld(@NotNull String folderName) {
+        Path flatPath      = new File(Bukkit.getWorldContainer(), folderName).toPath().toAbsolutePath().normalize();
+        Path dimensionPath = computeDimensionPath(folderName);
+        Path recordFile    = flatPath.resolve("blueprint.yml");
+        byte[] record      = null;
+        try {
+            if (Files.exists(recordFile)) record = Files.readAllBytes(recordFile);
+            if (usesDimensionLayout()) moveIntoDimension(flatPath, dimensionPath);
+        } catch (IOException e) {
+            throw new IllegalStateException("World '" + folderName + "' could not be prepared for loading: " + e.getMessage());
+        }
+        // A copied world carries the original's ID, which makes Bukkit reject it as a duplicate.
+        deleteUidFiles(folderName);
+
+        try {
+            // Always use VoidGenerator: existing chunks load from region files regardless.
+            WorldCreator creator = new WorldCreator(folderName)
+                    .generator(new VoidGenerator())
+                    .generateStructures(false);
+            World world = creator.createWorld();
+            if (world == null) {
+                // Paper returns null for a duplicate ID, which older Blueprint clones have.
+                logger.warning("[Blueprint] '" + folderName + "' shares its ID with another world; giving it a new one.");
+                FileUtil.deleteIfExists(dimensionPath.resolve(PAPER_ID_FILE));
+                world = creator.createWorld();
+            }
+            if (world == null) {
+                throw new IllegalStateException("World '" + folderName + "' could not be loaded.");
+            }
+            return world;
+        } catch (IOException e) {
+            throw new IllegalStateException("World '" + folderName + "' could not be loaded: " + e.getMessage());
+        } finally {
+            restoreRecord(recordFile, record);
+        }
+    }
+
+    /** True if the server stores worlds as dimensions of the main world (Paper 26+). */
+    private boolean usesDimensionLayout() {
+        return Files.isDirectory(computeDimensionPath("overworld"));
+    }
+
+    /**
+     * Moves what Paper's migration does not carry over. It only migrates folders that have a
+     * level.dat, and afterwards deletes the whole flat folder, snapshots included.
+     */
+    private void moveIntoDimension(@NotNull Path flatPath, @NotNull Path dimensionPath) throws IOException {
+        boolean paperMigrates = Files.exists(flatPath.resolve("level.dat")) || Files.exists(flatPath.resolve("level.dat_old"));
+        if (!paperMigrates && hasRegionData(dimensionPath)) return; // already in place
+        List<String> folders = paperMigrates
+                ? List.of("snapshots")
+                : List.of("region", "entities", "poi", "data", "snapshots");
+        for (String folder : folders) {
+            Path from = flatPath.resolve(folder);
+            Path to   = dimensionPath.resolve(folder);
+            if (Files.isDirectory(from) && !Files.exists(to)) {
+                Files.createDirectories(dimensionPath);
+                moveFolder(from, to);
+            }
+        }
+    }
+
+    /** Puts back a blueprint.yml that Paper's migration deleted along with the flat folder. */
+    private void restoreRecord(@NotNull Path recordFile, @Nullable byte[] record) {
+        if (record == null || Files.exists(recordFile)) return;
+        try {
+            Files.createDirectories(recordFile.getParent());
+            Files.write(recordFile, record);
+        } catch (IOException e) {
+            logger.severe("[Blueprint] Could not restore " + recordFile + ": " + e.getMessage());
+        }
+    }
+
     void loadBukkitWorld(@NotNull WorldMetadata meta) {
         World existing = Bukkit.getWorld(meta.getFolderName());
         if (existing != null) {
@@ -465,16 +551,7 @@ public class WorldService {
             return;
         }
 
-        deleteUidFiles(meta.getFolderName());
-
-        // Always use VoidGenerator — existing chunks load from region files regardless.
-        WorldCreator creator = new WorldCreator(meta.getFolderName())
-                .generator(new VoidGenerator())
-                .generateStructures(false);
-        World world = creator.createWorld();
-        if (world == null) {
-            throw new IllegalStateException("World '" + meta.getName() + "' could not be loaded.");
-        }
+        World world = createBukkitWorld(meta.getFolderName());
         applyBuildWorldRules(world);
 
         // Determine "new" from the ACTUAL storage folder (not the computed path).

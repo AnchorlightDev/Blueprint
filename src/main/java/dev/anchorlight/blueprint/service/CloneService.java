@@ -186,6 +186,7 @@ public class CloneService {
         FileUtil.deleteIfExists(targetDir.resolve("uid.dat"));
         FileUtil.deleteIfExists(targetDir.resolve("session.lock"));
         FileUtil.deleteIfExists(targetDir.resolve("level.dat"));
+        FileUtil.deleteIfExists(targetDir.resolve(WorldService.PAPER_ID_FILE));
 
         // Persist clone metadata
         Instant now = Instant.now();

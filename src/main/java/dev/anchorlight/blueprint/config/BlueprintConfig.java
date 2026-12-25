@@ -75,8 +75,9 @@ public class BlueprintConfig {
 
     public String getMessagePrefix() { return messagePrefix; }
 
-    /** Returns true if the given name passes the configured regex. */
+    /** Returns true if the given name passes the configured regex and is a plain folder name. */
     public boolean isValidWorldName(@NotNull String name) {
-        return allowedWorldNamePattern.matcher(name).matches();
+        return allowedWorldNamePattern.matcher(name).matches()
+                && !name.startsWith(".") && !name.contains("/") && !name.contains("\\");
     }
 }

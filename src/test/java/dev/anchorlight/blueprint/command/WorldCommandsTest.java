@@ -219,24 +219,77 @@ class WorldCommandsTest extends PluginTestBase {
     void tabCompletionOffersCommandsAndWorlds() {
         create("castle");
         assertEquals(List.of("lock"), server.getCommandTabComplete(admin, "bp loc"));
-        assertEquals(List.of("castle"), server.getCommandTabComplete(admin, "bp tp "));
+        create("fort");
+        assertEquals(List.of("castle", "fort"), server.getCommandTabComplete(admin, "bp tp "));
+        assertEquals(List.of("fort"), server.getCommandTabComplete(admin, "bp tp fo"));
+    }
+
+    @Test
+    void tabCompletionDoesNotRevealWhatACommandWouldRefuse() {
+        create("castle");
+        snapshot("castle");
+        PlayerMock guest = server.addPlayer();
+        guest.addAttachment(plugin, "blueprint.command.help", true);
+        guest.addAttachment(plugin, "blueprint.command.snapshot", false);
+        assertEquals(List.of(), server.getCommandTabComplete(guest, "bp snapshot restore castle "));
     }
 
     // ── import ────────────────────────────────────────────────────────────
 
-    @Test
-    void importRegistersAnExistingFolder() throws IOException {
-        Path region = container.resolve("fort/region");
+    private void upload(String folder, String content, boolean withLevelDat) throws IOException {
+        Path region = container.resolve(folder).resolve("region");
         Files.createDirectories(region);
-        Files.writeString(region.resolve("r.0.0.mca"), "fort");
-        Files.writeString(container.resolve("fort/uid.dat"), "copied from another world");
+        Files.writeString(region.resolve("r.0.0.mca"), content);
+        if (withLevelDat) Files.writeString(container.resolve(folder).resolve("level.dat"), "level");
+    }
+
+    /** Blueprint tells users to copy region/, entities/ and poi/, which Paper will not migrate itself. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void importKeepsTheBuildWithOrWithoutLevelDat(boolean withLevelDat) throws IOException {
+        upload("fort", "fort", withLevelDat);
 
         run("import fort", "imported and loaded");
 
         assertEquals(WorldStatus.OPEN, status("fort"));
-        assertFalse(Files.exists(container.resolve("fort/uid.dat")), "a copied uid.dat makes Bukkit reject the world");
+        assertEquals("fort", built("fort"));
         run("import fort", "already registered");
         run("import missing", "No world data found");
+    }
+
+    @Test
+    void importOfAHandCopiedBlueprintWorldLeavesTheOriginalAlone() throws IOException {
+        create("castle");
+        String snap = snapshot("castle");
+        upload("fort", "copy", false);
+        Files.copy(container.resolve("castle/blueprint.yml"), container.resolve("fort/blueprint.yml"));
+        assertEquals(1, storage.listAllWorlds().size(), "the copy must not show up as a second castle");
+
+        run("import fort", "imported and loaded");
+
+        assertEquals("copy", built("fort"));
+        assertTrue(storage.listSnapshots("fort").isEmpty());
+        assertNotNull(storage.getSnapshot("castle", snap));
+    }
+
+    @Test
+    void failedImportCanBeRetried() throws IOException {
+        upload("fort", "fort", false);
+        server.brokenWorlds.add("fort");
+        run("import fort", "could not be loaded");
+        assertNull(storage.getWorld("fort"));
+
+        server.brokenWorlds.clear();
+        run("import fort", "imported and loaded");
+        assertEquals("fort", built("fort"));
+    }
+
+    @Test
+    void importNeverOverwritesAnotherWorldsFiles() throws IOException {
+        build("fort", "already here");
+        upload("fort", "upload", false);
+        run("import fort", "already exists on disk");
+        assertEquals("already here", built("fort"));
     }
 
     @Test

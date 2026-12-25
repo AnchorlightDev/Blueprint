@@ -5,20 +5,26 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.entity.Arrow;
+import org.bukkit.entity.Boat;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemFrame;
+import org.bukkit.entity.boat.OakBoat;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -70,6 +76,10 @@ class ListenersTest extends PluginTestBase {
         assertFalse(allowed(hangingBreak(frame, guest)), "item frame break");
         assertFalse(allowed(new EntityChangeBlockEvent(guest, block, Material.AIR.createBlockData())), "tool use");
         assertFalse(allowed(new SignChangeEvent(block, guest, List.of(), org.bukkit.block.sign.Side.FRONT)), "sign edit");
+
+        Boat boat = castle.spawn(castle.getSpawnLocation(), OakBoat.class);
+        assertFalse(allowed(new EntityPlaceEvent(boat, guest, block, BlockFace.UP, EquipmentSlot.HAND)), "boat place");
+        assertFalse(allowed(new VehicleDamageEvent(boat, DamageSource.builder(DamageType.GENERIC).build(), guest, 1)), "boat break");
 
         Arrow arrow = castle.spawn(castle.getSpawnLocation(), Arrow.class);
         arrow.setShooter(guest);

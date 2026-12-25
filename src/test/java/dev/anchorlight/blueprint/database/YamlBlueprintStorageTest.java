@@ -36,6 +36,18 @@ class YamlBlueprintStorageTest extends PluginTestBase {
         assertFalse(Files.exists(container.resolve("castle/blueprint.yml.tmp")));
     }
 
+    /** With flat world folders, the folder moves first and takes the record with it. */
+    @Test
+    void renameWorksWhenTheRecordMovedWithTheFolder() throws IOException {
+        storage.saveWorld(world("castle"));
+        storage.saveSnapshot(new SnapshotMetadata("snap-1", "castle", null, Instant.now(), null));
+        Files.move(container.resolve("castle"), container.resolve("fort"));
+        storage.renameWorld("castle", "fort", "fort");
+        assertNull(storage.getWorld("castle"));
+        assertEquals(WorldStatus.LOCKED, storage.getWorld("fort").getStatus());
+        assertNotNull(storage.getSnapshot("fort", "snap-1"));
+    }
+
     @Test
     void corruptRecordIsSkippedAndReportedAsAStorageError() throws IOException {
         storage.saveWorld(world("castle"));

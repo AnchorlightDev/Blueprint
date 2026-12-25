@@ -115,7 +115,11 @@ public class YamlBlueprintStorage implements BlueprintStorage {
             if (!yamlFile.exists()) continue;
             try {
                 WorldMetadata meta = mapWorld(new YamlBlueprintConfigFile(yamlFile));
-                if (meta != null) worlds.add(meta);
+                // A folder copied by hand still holds the original's record: ignore it, or the
+                // original would be listed twice.
+                if (meta != null && new File(meta.getFolderName()).getName().equalsIgnoreCase(folder.getName())) {
+                    worlds.add(meta);
+                }
             } catch (Exception e) {
                 logger.warning("[Blueprint] Skipping corrupt blueprint.yml in " + folder.getName() + ": " + e.getMessage());
             }
@@ -143,6 +147,8 @@ public class YamlBlueprintStorage implements BlueprintStorage {
     public synchronized void renameWorld(@NotNull String oldName, @NotNull String newName, @NotNull String newFolderName)
             throws StorageException {
         WorldMetadata old = getWorld(oldName);
+        // With flat world folders, the record has already moved along with the folder
+        if (old == null) old = getWorldByFolder(newFolderName);
         if (old == null) return;
 
         WorldMetadata newMeta = new WorldMetadata(

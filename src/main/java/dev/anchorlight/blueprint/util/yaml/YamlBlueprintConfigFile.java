@@ -16,7 +16,7 @@ public class YamlBlueprintConfigFile extends YamlBlueprintConfig {
         this.file = file;
         if (file.exists()) {
             try (FileReader reader = new FileReader(file)) {
-                Map<String, Object> map = yaml.loadAs(reader, Map.class);
+                Map<String, Object> map = yaml().loadAs(reader, Map.class);
                 if (map != null) {
                     set(map);
                 }

@@ -11,10 +11,10 @@ import java.util.UUID;
  */
 public class WorldMetadata {
 
-    /** Logical display name used in commands (e.g. "myworld"). */
+    /** Name used in commands (e.g. "myworld"). */
     private final String name;
 
-    /** Bukkit WorldCreator name (e.g. "blueprint/myworld"), triggers Paper dimension routing. */
+    /** Name of the world's folder and of the Bukkit world. The same as {@link #name} today. */
     private final String folderName;
 
     /** UUID of the player who created this world; null for console-created worlds. */

@@ -8,7 +8,7 @@ All commands require OP or `blueprint.admin` unless noted.
 ## Setup Check
 
 - [ ] `bukkit.yml` has `settings: world-container: blueprint`
-- [ ] `blueprint/` folder exists in server root (contains `world/`, `world_nether/`, `world_the_end/`)
+- [ ] `blueprint/` folder exists in server root (contains `world/`)
 - [ ] Plugin enables without errors
 - [ ] `plugins/Blueprint/config.yml` generated
 - [ ] `plugins/Blueprint/audit.yml` created after first command
@@ -30,8 +30,8 @@ All commands require OP or `blueprint.admin` unless noted.
 
 Invalid cases:
 - [ ] `/bp create testworld` again → "already exists"
-- [ ] `/bp create Test World!` → "invalid name"
-- [ ] `/bp create ab` → "invalid name" (min 3 chars)
+- [ ] `/bp create test!` → "Invalid world name"
+- [ ] `/bp create ab` → "Invalid world name" (min 3 chars)
 
 ---
 
@@ -41,7 +41,7 @@ Invalid cases:
 /bp list
 /bp list 2
 ```
-- [ ] Shows worlds with status colors (green=OPEN, gray=CLOSED, red=LOCKED)
+- [ ] Shows worlds with status colors (green `OPEN`, gray `CLOSED`, red `[LOCKED]`)
 - [ ] Empty page → "No worlds found on page 2"
 
 ---
@@ -90,7 +90,7 @@ Invalid cases:
 ```
 /bp lock testworld
 ```
-- [ ] Status shows `LOCKED`
+- [ ] `/bp list` shows `OPEN [LOCKED]`
 - [ ] Player without `blueprint.bypass.lock`: break a block → denied with message
 - [ ] Player without `blueprint.bypass.lock`: place a block → denied
 - [ ] Player with `blueprint.bypass.lock`: can edit freely
@@ -101,14 +101,17 @@ Invalid cases:
 - [ ] Status returns to `OPEN`
 - [ ] Normal block editing works again
 
+Falling out of the world:
+- [ ] Jump off the platform → back at the world's spawn, with no fall damage
+
 ---
 
 ## 7. Import
 
-1. Create a folder `blueprint/importtest/` containing a valid world (copy `blueprint/testworld/` minus the `blueprint.yml`)
+1. Create a folder `blueprint/importtest/` containing a valid world (copy `region/` from `blueprint/world/dimensions/minecraft/testworld/`)
 2. Run `/bp import importtest`
 - [ ] Success message, world loads
-- [ ] `blueprint/importtest/` shows as `OPEN` in `/bp list`
+- [ ] `importtest` shows as `OPEN` in `/bp list`
 - [ ] World data loads correctly (not a blank void world)
 
 Invalid cases:
@@ -123,12 +126,12 @@ Invalid cases:
 /bp clone testworld testclone
 ```
 - [ ] Success message after async copy
-- [ ] `blueprint/testclone/` exists on disk with region data
-- [ ] `blueprint/testclone/uid.dat` does NOT exist
-- [ ] `blueprint/testclone/session.lock` does NOT exist
+- [ ] `blueprint/world/dimensions/minecraft/testclone/` exists on disk with region data
+- [ ] `blueprint/world/dimensions/minecraft/testclone/uid.dat` does NOT exist
+- [ ] `testworld` and `testclone` can both be entered at the same time
 - [ ] `testclone` appears in `/bp list` (OPEN if `auto-open-clones: true`)
 - [ ] Original `testworld` is still accessible
-- [ ] `/bp clone missing target` → "source not found"
+- [ ] `/bp clone missing target` → "Source world not found"
 - [ ] `/bp clone testworld testworld` (target exists) → "already exists"
 
 ---
@@ -139,7 +142,7 @@ Invalid cases:
 /bp rename testclone renamedworld
 ```
 - [ ] Success message
-- [ ] `blueprint/testclone/` renamed to `blueprint/renamedworld/` on disk
+- [ ] `blueprint/world/dimensions/minecraft/testclone/` renamed to `blueprint/world/dimensions/minecraft/renamedworld/` on disk
 - [ ] `/bp list` shows `renamedworld`, not `testclone`
 - [ ] `/bp tp renamedworld` works
 - [ ] Old name `testclone` no longer in list
@@ -153,7 +156,7 @@ Invalid cases:
 /bp snapshot create testworld
 ```
 - [ ] Success with snapshot ID like `snap-2026-05-07-153022`
-- [ ] Snapshot folder: `blueprint/testworld/snapshots/snap-2026-05-07-153022/` exists
+- [ ] Snapshot folder: `blueprint/world/dimensions/minecraft/testworld/snapshots/snap-2026-05-07-153022/` exists
 - [ ] Snapshot folder contains region data (not empty)
 - [ ] World is still open / re-opened after snapshot
 - [ ] With `snapshots.enabled: false` → error "snapshots are disabled"
@@ -166,7 +169,7 @@ Invalid cases:
 /bp snapshot list testworld
 ```
 - [ ] Lists snapshots newest-first with IDs and timestamps
-- [ ] No snapshots → "No snapshots found"
+- [ ] No snapshots → "No snapshots for world"
 - [ ] Unknown world → "not found"
 
 ---
@@ -178,7 +181,7 @@ Make a change to `testworld`, create a snapshot, make another change, then:
 ```
 /bp snapshot restore testworld snap-<id>
 ```
-- [ ] Pre-restore backup created: `blueprint/testworld/snapshots/pre-restore-.../` exists
+- [ ] Pre-restore backup created: `blueprint/world/dimensions/minecraft/testworld/snapshots/pre-restore-.../` exists
 - [ ] World folder replaced with snapshot data
 - [ ] `uid.dat` removed from restored folder
 - [ ] World reloads with the restored data
@@ -208,14 +211,14 @@ Make a change to `testworld`, create a snapshot, make another change, then:
 /bp delete renamedworld confirm
 ```
 - [ ] World unloaded, players moved to fallback
-- [ ] `blueprint/renamedworld/` deleted from disk
+- [ ] `blueprint/renamedworld/` and `blueprint/world/dimensions/minecraft/renamedworld/` deleted from disk
 - [ ] No longer in `/bp list`
 
 ---
 
 ## 15. Restart Persistence
 
-1. `/bp create persist` — note it as OPEN
+1. `/bp create persist`, and check it is OPEN
 2. Stop server, start server
 3. `/bp list` → `persist` still listed and restored as OPEN (if `close-on-restart: false`)
 4. `/bp tp persist` → world loads and teleport works
@@ -234,8 +237,9 @@ Make a change to `testworld`, create a snapshot, make another change, then:
 ## 17. Permissions
 
 Non-OP player with no Blueprint nodes:
-- [ ] All `/bp` commands return "no permission"
+- [ ] `/bp delete`, `rename`, `import` and `snapshot` return "no permission"
+- [ ] Other `/bp` commands work
 
 Player with only `blueprint.bypass.lock`:
 - [ ] Can edit blocks in a LOCKED world
-- [ ] Cannot run other `/bp` commands
+- [ ] Still cannot run `/bp delete`, `rename`, `import` or `snapshot`

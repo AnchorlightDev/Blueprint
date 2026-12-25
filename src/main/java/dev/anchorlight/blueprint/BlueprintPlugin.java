@@ -9,10 +9,12 @@ import dev.anchorlight.blueprint.database.StorageException;
 import dev.anchorlight.blueprint.listener.PortalListener;
 import dev.anchorlight.blueprint.listener.ProtectionListener;
 import dev.anchorlight.blueprint.listener.SessionListener;
+import dev.anchorlight.blueprint.listener.VoidTeleportListener;
 import dev.anchorlight.blueprint.service.CloneService;
 import dev.anchorlight.blueprint.service.OperationLockService;
 import dev.anchorlight.blueprint.service.SnapshotService;
 import dev.anchorlight.blueprint.service.WorldService;
+import dev.anchorlight.stonelib.update.UpdateChecker;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -22,16 +24,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Blueprint – modern build-server world management plugin for Paper.
+ * Blueprint - modern build-server world management plugin for Paper.
  *
  * <p>Bootstrap order:
  * <ol>
  *   <li>Save default config</li>
  *   <li>Initialize storage</li>
- *   <li>Redirect world container to blueprint/ subfolder (via reflection)</li>
+ *   <li>Check that the world container is the blueprint/ folder, and warn if not</li>
  *   <li>Initialize services</li>
  *   <li>Register commands</li>
  *   <li>Register listeners</li>
+ *   <li>Load the worlds that were open before the restart</li>
+ *   <li>Check for updates in the background</li>
  * </ol>
  */
 public class BlueprintPlugin extends JavaPlugin {
@@ -45,6 +49,12 @@ public class BlueprintPlugin extends JavaPlugin {
 
     /** Single-threaded executor for all async file I/O. */
     private ExecutorService ioExecutor;
+
+    /**
+     * Result of the most recent GitHub update check, or {@code null} until it completes.
+     * Written from the async check thread and read from command threads, so it is volatile.
+     */
+    private volatile UpdateChecker.Result updateResult;
 
 
     @Override
@@ -137,6 +147,8 @@ public class BlueprintPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new PortalListener(), this);
         getServer().getPluginManager().registerEvents(
                 new SessionListener(this, storage, blueprintConfig, getLogger()), this);
+        getServer().getPluginManager().registerEvents(
+                new VoidTeleportListener(storage, blueprintConfig, getLogger()), this);
 
         // ── 7. Restore world state from previous session ──────────────────
         try {
@@ -145,8 +157,29 @@ public class BlueprintPlugin extends JavaPlugin {
             getLogger().warning("[Blueprint] Could not restore world state on startup: " + e.getMessage());
         }
 
-        // ── 8. Done ───────────────────────────────────────────────────────
+        // ── 8. Update check (async, never throws) ──────────────────────────
+        checkForUpdates();
+
+        // ── 9. Done ───────────────────────────────────────────────────────
         getLogger().info("Blueprint v" + getDescription().getVersion() + " enabled.");
+    }
+
+    /**
+     * Asynchronously checks GitHub for a newer Blueprint release and records the result
+     * for {@code /blueprint version}. Uses StoneLib's {@link UpdateChecker}, which never
+     * throws and never blocks the main thread; any failure is captured in the result.
+     */
+    void checkForUpdates() {
+        String current = getDescription().getVersion();
+        new UpdateChecker("AnchorlightDev", "Blueprint", current).check()
+                .thenAccept(result -> {
+                    updateResult = result;
+                    if (result.succeeded() && result.outdated()) {
+                        getLogger().warning("[Blueprint] A new version is available: v"
+                                + result.latest() + " (you are on v" + result.current() + ")");
+                        getLogger().warning("[Blueprint] Download: " + result.url());
+                    }
+                });
     }
 
     @Override
@@ -181,10 +214,13 @@ public class BlueprintPlugin extends JavaPlugin {
     public OperationLockService getOpLocks() { return opLocks; }
     public ExecutorService getIoExecutor() { return ioExecutor; }
 
+    /** The latest GitHub update-check result, or {@code null} if it has not completed yet. */
+    public UpdateChecker.Result getUpdateResult() { return updateResult; }
+
     /**
      * Returns the Bukkit folder name for a Blueprint world.
      * With {@code settings.world-container: blueprint} in bukkit.yml, this is
-     * the plain world name — Bukkit maps it to {@code blueprint/<name>/} on disk.
+     * the plain world name - Bukkit maps it to {@code blueprint/<name>/} on disk.
      */
     public String worldFolderName(String name) {
         return name;

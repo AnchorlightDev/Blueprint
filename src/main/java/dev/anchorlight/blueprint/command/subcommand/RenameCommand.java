@@ -12,6 +12,7 @@ import org.jetbrains.annotations.NotNull;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public class RenameCommand implements SubCommand {
@@ -60,6 +61,11 @@ public class RenameCommand implements SubCommand {
             Messages.send(sender, config, String.format(Messages.ERROR_BUSY, oldName));
             return;
         }
+        if (!opLocks.tryLock(newName)) { // e.g. a clone is being written to that name
+            opLocks.unlock(oldName);
+            Messages.send(sender, config, String.format(Messages.ERROR_BUSY, newName));
+            return;
+        }
 
         UUID actor = sender instanceof Player p ? p.getUniqueId() : null;
         Messages.send(sender, config,
@@ -78,8 +84,12 @@ public class RenameCommand implements SubCommand {
             } catch (IOException e) {
                 logger.severe("[Blueprint] IO error renaming world: " + e.getMessage());
                 Messages.send(sender, config, Messages.ERROR_IO_FAILURE);
+            } catch (RuntimeException e) {
+                logger.log(Level.SEVERE, "[Blueprint] Unexpected error renaming world", e);
+                Messages.send(sender, config, Messages.ERROR_IO_FAILURE);
             } finally {
                 opLocks.unlock(oldName);
+                opLocks.unlock(newName);
             }
         }, "Blueprint-Rename-" + oldName).start();
     }

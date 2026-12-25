@@ -12,6 +12,7 @@ import org.jetbrains.annotations.NotNull;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public class DeleteCommand implements SubCommand {
@@ -82,6 +83,9 @@ public class DeleteCommand implements SubCommand {
                 Messages.send(sender, config, Messages.ERROR_DB_FAILURE);
             } catch (IOException e) {
                 logger.severe("[Blueprint] IO error deleting world: " + e.getMessage());
+                Messages.send(sender, config, Messages.ERROR_IO_FAILURE);
+            } catch (RuntimeException e) {
+                logger.log(Level.SEVERE, "[Blueprint] Unexpected error deleting world", e);
                 Messages.send(sender, config, Messages.ERROR_IO_FAILURE);
             } finally {
                 opLocks.unlock(worldName);

@@ -20,6 +20,8 @@ public class BlueprintConfig {
     private final boolean autoOpenClones;
     private final boolean closeOnRestart;
 
+    private final boolean voidTeleportEnabled;
+
     private final boolean snapshotsEnabled;
     private final boolean autoBackupBeforeRestore;
     private final int maxSnapshotsPerWorld;
@@ -32,12 +34,14 @@ public class BlueprintConfig {
     public BlueprintConfig(@NotNull FileConfiguration cfg) {
         containerDirectory    = cfg.getString("worlds.container-directory", "blueprint");
         worldFolderPrefix     = cfg.getString("worlds.folder-prefix", "blueprint_");
-        pageSize              = cfg.getInt("worlds.page-size", 10);
+        pageSize              = Math.max(1, cfg.getInt("worlds.page-size", 10));
         fallbackWorld         = cfg.getString("worlds.fallback-world", "world");
         hubWorld              = cfg.getString("worlds.hub-world", fallbackWorld);
         autoOpenCreatedWorlds = cfg.getBoolean("worlds.auto-open-created-worlds", true);
         autoOpenClones        = cfg.getBoolean("worlds.auto-open-clones", true);
         closeOnRestart        = cfg.getBoolean("worlds.close-on-restart", false);
+
+        voidTeleportEnabled   = cfg.getBoolean("worlds.void-teleport.enabled", true);
 
         snapshotsEnabled           = cfg.getBoolean("snapshots.enabled", true);
         autoBackupBeforeRestore    = cfg.getBoolean("snapshots.auto-backup-before-restore", true);
@@ -60,6 +64,8 @@ public class BlueprintConfig {
     public boolean isAutoOpenClones() { return autoOpenClones; }
     public boolean isCloseOnRestart() { return closeOnRestart; }
 
+    public boolean isVoidTeleportEnabled() { return voidTeleportEnabled; }
+
     public boolean isSnapshotsEnabled() { return snapshotsEnabled; }
     public boolean isAutoBackupBeforeRestore() { return autoBackupBeforeRestore; }
     public int getMaxSnapshotsPerWorld() { return maxSnapshotsPerWorld; }
@@ -69,8 +75,9 @@ public class BlueprintConfig {
 
     public String getMessagePrefix() { return messagePrefix; }
 
-    /** Returns true if the given name passes the configured regex. */
+    /** Returns true if the given name passes the configured regex and is a plain folder name. */
     public boolean isValidWorldName(@NotNull String name) {
-        return allowedWorldNamePattern.matcher(name).matches();
+        return allowedWorldNamePattern.matcher(name).matches()
+                && !name.startsWith(".") && !name.contains("/") && !name.contains("\\");
     }
 }

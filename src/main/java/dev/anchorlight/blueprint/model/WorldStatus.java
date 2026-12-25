@@ -10,6 +10,11 @@ public enum WorldStatus {
     CLOSED,
     /** World is loaded but protected against modifications. */
     LOCKED,
-    /** World is retired and not visible in normal listings. */
-    ARCHIVED
+    /** Reserved for later use: nothing sets this status yet. */
+    ARCHIVED;
+
+    /** Whether a world with this status should be loaded on the server. */
+    public boolean isLoaded() {
+        return this == OPEN || this == LOCKED;
+    }
 }

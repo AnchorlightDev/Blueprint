@@ -59,7 +59,7 @@ public class SnapshotCommand implements SubCommand {
         String action = args[0].toLowerCase();
         UUID actor    = sender instanceof Player p ? p.getUniqueId() : null;
 
-        // For create/list the world name is optional — defaults to the player's current world.
+        // For create/list the world name is optional - defaults to the player's current world.
         // For restore/delete it is always required because a snapshot ID is also needed.
         String worldName;
         if (args.length >= 2) {

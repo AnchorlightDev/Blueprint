@@ -1,5 +1,5 @@
 name: Blueprint
-version: '0.1.0'
+version: '0.2.0'
 main: dev.anchorlight.blueprint.BlueprintPlugin
 api-version: '1.21'
 description: Modern build-server world management plugin for Paper
@@ -51,7 +51,7 @@ permissions:
 
   blueprint.command.import:
     description: Import an existing world into Blueprint
-    default: true
+    default: op
 
   blueprint.command.list:
     description: List managed worlds
@@ -87,15 +87,15 @@ permissions:
 
   blueprint.command.snapshot:
     description: Manage world snapshots
-    default: true
+    default: op
 
   blueprint.command.rename:
     description: Rename a build world
-    default: true
+    default: op
 
   blueprint.command.delete:
     description: Delete a build world
-    default: true
+    default: op
 
   blueprint.bypass.lock:
     description: Bypass locked-world protections

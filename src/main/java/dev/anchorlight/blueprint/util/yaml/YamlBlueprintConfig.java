@@ -3,8 +3,12 @@ package dev.anchorlight.blueprint.util.yaml;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
+import java.io.Writer;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,8 +18,12 @@ import java.util.Map;
  * Base YAML configuration wrapper.
  */
 public class YamlBlueprintConfig {
-    static final Yaml yaml = new Yaml();
     private Map<String, Object> data;
+
+    /** SnakeYAML's {@link Yaml} is not thread-safe, so every operation uses its own instance. */
+    static Yaml yaml() {
+        return new Yaml();
+    }
 
     public YamlBlueprintConfig(Map<String, Object> data) {
         this.data = data != null ? data : new LinkedHashMap<>();
@@ -27,12 +35,22 @@ public class YamlBlueprintConfig {
 
     @Override
     public String toString() {
-        return yaml.dump(this.data);
+        return yaml().dump(this.data);
     }
 
     public void save(File file) {
-        try (FileWriter writer = new FileWriter(file)) {
-            yaml.dump(this.data, writer);
+        // Write to a sibling file and swap it in, so a crash mid-write cannot truncate the original.
+        Path target = file.toPath();
+        Path temp   = target.resolveSibling(file.getName() + ".tmp");
+        try {
+            try (Writer writer = Files.newBufferedWriter(temp)) {
+                yaml().dump(this.data, writer);
+            }
+            try {
+                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             throw new YamlBlueprintConfigException("Unable to write to file", e);
         }

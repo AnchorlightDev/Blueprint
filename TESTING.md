@@ -8,7 +8,7 @@ All commands require OP or `blueprint.admin` unless noted.
 ## Setup Check
 
 - [ ] `bukkit.yml` has `settings: world-container: blueprint`
-- [ ] `blueprint/` folder exists in server root (contains `world/`, `world_nether/`, `world_the_end/`)
+- [ ] `blueprint/` folder exists in server root (contains `world/`)
 - [ ] Plugin enables without errors
 - [ ] `plugins/Blueprint/config.yml` generated
 - [ ] `plugins/Blueprint/audit.yml` created after first command
@@ -105,7 +105,7 @@ Invalid cases:
 
 ## 7. Import
 
-1. Create a folder `blueprint/importtest/` containing a valid world (copy `blueprint/testworld/` minus the `blueprint.yml`)
+1. Create a folder `blueprint/importtest/` containing a valid world (copy `region/` from `blueprint/world/dimensions/minecraft/testworld/`)
 2. Run `/bp import importtest`
 - [ ] Success message, world loads
 - [ ] `blueprint/importtest/` shows as `OPEN` in `/bp list`
@@ -123,9 +123,9 @@ Invalid cases:
 /bp clone testworld testclone
 ```
 - [ ] Success message after async copy
-- [ ] `blueprint/testclone/` exists on disk with region data
-- [ ] `blueprint/testclone/uid.dat` does NOT exist
-- [ ] `blueprint/testclone/session.lock` does NOT exist
+- [ ] `blueprint/world/dimensions/minecraft/testclone/` exists on disk with region data
+- [ ] `blueprint/world/dimensions/minecraft/testclone/uid.dat` does NOT exist
+- [ ] `blueprint/world/dimensions/minecraft/testclone/session.lock` does NOT exist
 - [ ] `testclone` appears in `/bp list` (OPEN if `auto-open-clones: true`)
 - [ ] Original `testworld` is still accessible
 - [ ] `/bp clone missing target` → "source not found"
@@ -139,7 +139,7 @@ Invalid cases:
 /bp rename testclone renamedworld
 ```
 - [ ] Success message
-- [ ] `blueprint/testclone/` renamed to `blueprint/renamedworld/` on disk
+- [ ] `blueprint/world/dimensions/minecraft/testclone/` renamed to `blueprint/world/dimensions/minecraft/renamedworld/` on disk
 - [ ] `/bp list` shows `renamedworld`, not `testclone`
 - [ ] `/bp tp renamedworld` works
 - [ ] Old name `testclone` no longer in list
@@ -153,7 +153,7 @@ Invalid cases:
 /bp snapshot create testworld
 ```
 - [ ] Success with snapshot ID like `snap-2026-05-07-153022`
-- [ ] Snapshot folder: `blueprint/testworld/snapshots/snap-2026-05-07-153022/` exists
+- [ ] Snapshot folder: `blueprint/world/dimensions/minecraft/testworld/snapshots/snap-2026-05-07-153022/` exists
 - [ ] Snapshot folder contains region data (not empty)
 - [ ] World is still open / re-opened after snapshot
 - [ ] With `snapshots.enabled: false` → error "snapshots are disabled"
@@ -178,7 +178,7 @@ Make a change to `testworld`, create a snapshot, make another change, then:
 ```
 /bp snapshot restore testworld snap-<id>
 ```
-- [ ] Pre-restore backup created: `blueprint/testworld/snapshots/pre-restore-.../` exists
+- [ ] Pre-restore backup created: `blueprint/world/dimensions/minecraft/testworld/snapshots/pre-restore-.../` exists
 - [ ] World folder replaced with snapshot data
 - [ ] `uid.dat` removed from restored folder
 - [ ] World reloads with the restored data

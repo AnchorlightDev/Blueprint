@@ -4,8 +4,8 @@ A world management plugin for [Paper](https://papermc.io/) build servers. Create
 
 ## Requirements
 
-- Java 21+
-- Paper 1.21+
+- Java 25+
+- Paper 26.3 (the only version Blueprint is tested on)
 
 ## Setup
 
@@ -16,9 +16,18 @@ settings:
   world-container: blueprint
 ```
 
-Then move your existing `world/`, `world_nether/`, and `world_the_end/` folders into a new `blueprint/` folder and restart. Worlds now live at `/server/blueprint/<name>/`.
+Then stop the server, move your existing `world/` folder (and `world_nether/` and `world_the_end/`, if you have them) into a new `blueprint/` folder, drop `Blueprint-0.2.0.jar` into `plugins/`, and start it again.
 
-Finally, drop `Blueprint-0.1.0.jar` into `plugins/` and restart.
+### Where worlds are stored
+
+Paper 26 keeps world files inside the main world's folder:
+
+- Builds: `blueprint/world/dimensions/minecraft/<name>/`
+- Blueprint's record of each world: `blueprint/<name>/blueprint.yml`
+
+### Upgrading
+
+**Back up the whole server first.** When Paper 26 loads a world from an older Paper version, it moves the files to the new location. Blueprint keeps your world list and snapshots when this happens. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Commands
 
@@ -43,7 +52,7 @@ All commands work with `/bp` too.
 | `/bp snapshot delete <world> <id>` | Delete a snapshot |
 | `/bp delete <world> confirm` | Delete a world |
 
-**Importing:** copy a world folder into `blueprint/<name>/`, then run `/bp import <name>`.
+**Importing:** copy a world folder into `blueprint/<name>/`, then run `/bp import <name>`. The folder needs at least `region/`; include `entities/` and `poi/` if you have them.
 
 ## Permissions
 
@@ -66,6 +75,8 @@ worlds:
   hub-world: "world"                 # where /bp hub sends players
   auto-open-created-worlds: true
   auto-open-clones: true
+  void-teleport:
+    enabled: true                    # return players who fall out of a build world to its spawn
 
 snapshots:
   enabled: true
@@ -76,4 +87,4 @@ safety:
   require-delete-confirmation: true
 ```
 
-Snapshots are stored inside each world at `blueprint/<world>/snapshots/<id>/`.
+Snapshots are stored inside each world at `blueprint/world/dimensions/minecraft/<world>/snapshots/<id>/`.

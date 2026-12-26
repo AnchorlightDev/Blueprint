@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.LongSupplier;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,13 +33,20 @@ final class SpawnFinder {
     private static final int SECTOR_BYTES = 4096;
     /** Set in a chunk's compression byte when it is so big that it is kept in its own .mcc file. */
     private static final int STORED_SEPARATELY = 0x80;
-    /** Each try loads a chunk on the main thread, so give up before the server stalls. */
-    private static final int MAX_CHUNKS_TO_TRY = 200;
+    /** Loading chunks holds up the whole server, so stop looking after half a second. */
+    private static final long SEARCH_LIMIT_NANOS = 500_000_000L;
 
     private final Logger logger;
+    private final LongSupplier nanoClock;
 
     SpawnFinder(@NotNull Logger logger) {
+        this(logger, System::nanoTime);
+    }
+
+    /** Lets tests control the time. */
+    SpawnFinder(@NotNull Logger logger, @NotNull LongSupplier nanoClock) {
         this.logger = logger;
+        this.nanoClock = nanoClock;
     }
 
     private record StoredChunk(int x, int z, int size) {}
@@ -61,7 +69,7 @@ final class SpawnFinder {
 
     /**
      * Finds ground to stand on: straight above or below the spawn if possible, otherwise
-     * on the build itself. Returns {@code null} if there is none.
+     * on the build itself. Returns {@code null} if there is none, or the search takes too long.
      */
     @Nullable Location findGround(@NotNull Location spawn) {
         World world = spawn.getWorld();
@@ -71,7 +79,8 @@ final class SpawnFinder {
         // Empty chunks take the least space on disk, so the biggest one is part of the build.
         List<StoredChunk> chunks = readStoredChunks(world.getWorldFolder().toPath().resolve("region"));
         chunks.sort(Comparator.comparingInt(StoredChunk::size).reversed());
-        for (StoredChunk chunk : chunks.subList(0, Math.min(chunks.size(), MAX_CHUNKS_TO_TRY))) {
+        long start = nanoClock.getAsLong();
+        for (StoredChunk chunk : chunks) {
             for (int x = 0; x < 16; x++) {
                 for (int z = 0; z < 16; z++) {
                     // (i + 8) % 16 starts in the middle of the chunk, away from its edge
@@ -80,6 +89,8 @@ final class SpawnFinder {
                     if (ground != null) return ground;
                 }
             }
+            // Checked after each chunk, so the biggest one is always tried
+            if (nanoClock.getAsLong() - start >= SEARCH_LIMIT_NANOS) break;
         }
         return null;
     }

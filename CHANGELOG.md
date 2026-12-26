@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Importing a world with no blocks in it no longer freezes the server for several seconds.
+
 ## 0.2.1 - 2026-12-26
 
 ### Fixed

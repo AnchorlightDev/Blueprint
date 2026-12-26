@@ -10,9 +10,13 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** A world imported without its spawn data must not leave players over empty space. */
 class ImportSpawnTest extends PluginTestBase {
@@ -102,6 +106,45 @@ class ImportSpawnTest extends PluginTestBase {
         });
         assertSpawn(0, 65, 0);
         assertEquals(Material.AIR, server.getWorld("fort").getBlockAt(0, 64, 0).getType());
+    }
+
+    /** Used to load up to 200 empty chunks, which froze a real server for about 4 seconds. */
+    @Test
+    void searchStopsAfterHalfASecond() throws IOException {
+        // Ten empty chunks that look more promising than the one with the build
+        int[] chunks = new int[22];
+        for (int i = 0; i < 10; i++) {
+            chunks[i * 2] = i;
+            chunks[i * 2 + 1] = 900;
+        }
+        chunks[20] = 10;
+        chunks[21] = 100;
+        region("r.3.3.mca", chunks);
+        importFort(world -> {
+            for (int i = 0; i <= 10; i++) clearColumns(world, 96 + i, 96);
+        });
+        World fort = server.getWorld("fort");
+        floor(fort, 106 * 16 + 8, 99, 96 * 16 + 8);
+        clearPlatform(fort);
+        Location spawn = new Location(fort, 0, 65, 0);
+
+        assertNotNull(new SpawnFinder(plugin.getLogger(), () -> 0).findGround(spawn));
+
+        AtomicLong time = new AtomicLong();
+        AtomicInteger checks = new AtomicInteger();
+        assertNull(new SpawnFinder(plugin.getLogger(), () -> {
+            checks.incrementAndGet();
+            return time.getAndAdd(100_000_000L); // each chunk takes 0.1 seconds
+        }).findGround(spawn));
+        assertEquals(6, checks.get()); // once at the start, then after each of 5 chunks
+    }
+
+    private static void clearPlatform(World world) {
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                world.getBlockAt(x, 64, z).setType(Material.AIR);
+            }
+        }
     }
 
     @Test

@@ -32,7 +32,7 @@ Blueprint is a plugin for [Paper](https://papermc.io/) Minecraft servers used fo
    ```
 
 3. Create a folder called `blueprint/` next to your server jar. Move your `world/` folder into it, along with `world_nether/` and `world_the_end/` if you have them.
-4. Put `Blueprint-0.2.1.jar` in `plugins/`.
+4. Put `Blueprint-0.2.2.jar` in `plugins/`.
 5. Start the server. If the console says `SETUP REQUIRED`, check steps 2 and 3.
 
 ## Try it
@@ -141,4 +141,4 @@ You need Java 25 and Maven.
 mvn package
 ```
 
-This runs the tests and creates `target/Blueprint-0.2.1.jar`. [TESTING.md](TESTING.md) has a checklist for testing on a real server.
+This runs the tests and creates `target/Blueprint-0.2.2.jar`. [TESTING.md](TESTING.md) has a checklist for testing on a real server.

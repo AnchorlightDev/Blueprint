@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 - 2026-12-26
+
+### Fixed
+- Importing a world without its spawn data no longer leaves players falling through empty space, or stuck inside the ground. The spawn is moved onto the build, or onto a small glass platform if no ground is found. Spawns that are already safe are not changed.
+
 ## 0.2.0 - 2026-12-26
 
 **Back up your server before upgrading.** This version supports Paper 26.3 only, which needs Java 25.

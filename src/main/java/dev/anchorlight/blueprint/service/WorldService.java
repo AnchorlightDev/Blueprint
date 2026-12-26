@@ -11,6 +11,7 @@ import dev.anchorlight.blueprint.model.WorldStatus;
 import dev.anchorlight.blueprint.util.FileUtil;
 import dev.anchorlight.blueprint.util.VoidGenerator;
 import org.bukkit.*;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -67,8 +68,8 @@ public class WorldService {
     /**
      * Registers an externally-prepared world with Blueprint and immediately loads it.
      *
-     * <p>Unlike {@link #createWorld}, this adds no spawn platform and keeps the existing
-     * terrain.</p>
+     * <p>Unlike {@link #createWorld}, this keeps the existing terrain. It only changes the spawn
+     * if players would fall or be stuck there.</p>
      *
      * <strong>Must be called on the main thread.</strong>
      *
@@ -127,6 +128,7 @@ public class WorldService {
         storage.logAudit(AuditAction.IMPORT_WORLD, name, actor, "folder=" + folderName);
 
         applyBuildWorldRules(world);
+        makeSpawnSafe(world);
         world.save();
         logger.info("[Blueprint] Imported world '" + name + "' -> actual path: "
                 + world.getWorldFolder().toPath().toAbsolutePath().normalize());
@@ -582,9 +584,30 @@ public class WorldService {
     private void generateSpawnPlatform(@NotNull World world) {
         for (int x = -1; x <= 1; x++) {
             for (int z = -1; z <= 1; z++) {
-                world.getBlockAt(x, PLATFORM_Y, z).setType(Material.GLASS);
+                Block block = world.getBlockAt(x, PLATFORM_Y, z);
+                if (block.getType().isAir()) block.setType(Material.GLASS);
             }
         }
+    }
+
+    /**
+     * Moves an imported world's spawn onto the build if it is over empty space or inside the
+     * ground, which happens when the world comes without its spawn data. Places a platform
+     * if the world has no ground at all.
+     */
+    private void makeSpawnSafe(@NotNull World world) {
+        SpawnFinder finder = new SpawnFinder(logger);
+        Location spawn = world.getSpawnLocation();
+        if (finder.isSafe(spawn)) return;
+
+        Location ground = finder.findGround(spawn);
+        if (ground == null) {
+            ground = new Location(world, 0, PLATFORM_Y + 1, 0);
+            generateSpawnPlatform(world);
+        }
+        world.setSpawnLocation(ground.getBlockX(), ground.getBlockY(), ground.getBlockZ());
+        logger.info("[Blueprint] The spawn of '" + world.getName() + "' was not safe, so it is now at "
+                + ground.getBlockX() + ", " + ground.getBlockY() + ", " + ground.getBlockZ() + ".");
     }
 
     /**

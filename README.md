@@ -32,7 +32,7 @@ Blueprint is a plugin for [Paper](https://papermc.io/) Minecraft servers used fo
    ```
 
 3. Create a folder called `blueprint/` next to your server jar. Move your `world/` folder into it, along with `world_nether/` and `world_the_end/` if you have them.
-4. Put `Blueprint-0.2.0.jar` in `plugins/`.
+4. Put `Blueprint-0.2.1.jar` in `plugins/`.
 5. Start the server. If the console says `SETUP REQUIRED`, check steps 2 and 3.
 
 ## Try it
@@ -75,7 +75,7 @@ World names use 3 to 32 lowercase letters, numbers, hyphens or underscores.
 
 ### Import a world
 
-1. Copy the world into `blueprint/<name>/`. It needs a `region/` folder. Include `entities/` and `poi/` if you have them, and `level.dat` to keep its spawn point.
+1. Copy the world into `blueprint/<name>/`. It needs a `region/` folder. Include `entities/` and `poi/` if you have them, and `level.dat` (or the `data/` folder of a Paper 26 world) to keep its spawn point. If the spawn is missing or unsafe, Blueprint moves it onto the build.
 2. Run `/bp import <name>`.
 
 Areas that were never explored stay empty, because Blueprint does not generate new land.
@@ -141,4 +141,4 @@ You need Java 25 and Maven.
 mvn package
 ```
 
-This runs the tests and creates `target/Blueprint-0.2.0.jar`. [TESTING.md](TESTING.md) has a checklist for testing on a real server.
+This runs the tests and creates `target/Blueprint-0.2.1.jar`. [TESTING.md](TESTING.md) has a checklist for testing on a real server.

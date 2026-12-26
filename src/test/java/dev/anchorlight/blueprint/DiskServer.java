@@ -11,10 +11,13 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * A mock server whose worlds have real folders, laid out the way Paper does it:
@@ -27,6 +30,8 @@ public class DiskServer extends ServerMock {
     private final boolean flatLayout;
     /** World names that fail to load, to simulate a broken world. */
     public final Set<String> brokenWorlds = new HashSet<>();
+    /** Sets up the blocks and spawn of a world, by name, when it loads. */
+    public final Map<String, Consumer<World>> terrain = new HashMap<>();
 
     public DiskServer(Path container, boolean flatLayout) {
         this.container = container;
@@ -68,6 +73,7 @@ public class DiskServer extends ServerMock {
         // Paper refuses a world whose stored ID belongs to another loaded world
         if (getWorlds().stream().anyMatch(other -> other.getUID().equals(world.getUID()))) return null;
         addWorld(world);
+        terrain.getOrDefault(name, w -> {}).accept(world);
         return world;
     }
 

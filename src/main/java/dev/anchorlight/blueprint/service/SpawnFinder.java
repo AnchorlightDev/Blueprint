@@ -35,6 +35,8 @@ final class SpawnFinder {
     private static final int STORED_SEPARATELY = 0x80;
     /** Loading chunks holds up the whole server, so stop looking after half a second. */
     private static final long SEARCH_LIMIT_NANOS = 500_000_000L;
+    /** Part of the time above. In a big world, reading every chunk's exact size takes seconds. */
+    private static final long EXACT_SIZE_LIMIT_NANOS = 250_000_000L;
 
     private final Logger logger;
     private final LongSupplier nanoClock;
@@ -77,9 +79,9 @@ final class SpawnFinder {
         if (inColumn != null) return inColumn;
 
         // Empty chunks take the least space on disk, so the biggest one is part of the build.
-        List<StoredChunk> chunks = readStoredChunks(world.getWorldFolder().toPath().resolve("region"));
-        chunks.sort(Comparator.comparingInt(StoredChunk::size).reversed());
         long start = nanoClock.getAsLong();
+        List<StoredChunk> chunks = readStoredChunks(world.getWorldFolder().toPath().resolve("region"), start);
+        chunks.sort(Comparator.comparingInt(StoredChunk::size).reversed());
         for (StoredChunk chunk : chunks) {
             for (int x = 0; x < 16; x++) {
                 for (int z = 0; z < 16; z++) {
@@ -103,15 +105,17 @@ final class SpawnFinder {
         return block.getType().isSolid() ? new Location(world, x, y + 1, z) : null;
     }
 
-    private @NotNull List<StoredChunk> readStoredChunks(@NotNull Path regionFolder) {
+    private @NotNull List<StoredChunk> readStoredChunks(@NotNull Path regionFolder, long start) {
         List<StoredChunk> chunks = new ArrayList<>();
         if (!Files.isDirectory(regionFolder)) return chunks;
         try (DirectoryStream<Path> files = Files.newDirectoryStream(regionFolder, "*.mca")) {
             for (Path file : files) {
                 Matcher name = REGION_FILE.matcher(file.getFileName().toString());
                 if (!name.matches()) continue;
+                boolean exactSizes = nanoClock.getAsLong() - start < EXACT_SIZE_LIMIT_NANOS;
                 try {
-                    readRegion(file, Integer.parseInt(name.group(1)), Integer.parseInt(name.group(2)), chunks);
+                    readRegion(file, Integer.parseInt(name.group(1)), Integer.parseInt(name.group(2)),
+                            exactSizes, chunks);
                 } catch (IOException | NumberFormatException e) {
                     logger.warning("[Blueprint] Skipped " + file + " while looking for a spawn: " + e.getMessage());
                 }
@@ -126,21 +130,29 @@ final class SpawnFinder {
      * Lists the chunks in a region file. The file starts with one 4-byte entry per chunk: where the
      * chunk is (3 bytes) and its length (1 byte), both in 4096-byte sectors. At that place are the
      * chunk's exact length in bytes (4 bytes) and its compression type (1 byte).
+     *
+     * @param exactSizes whether to read each chunk's exact length, or just use its sectors (much faster)
      */
-    private void readRegion(Path file, int regionX, int regionZ, List<StoredChunk> chunks) throws IOException {
+    private void readRegion(Path file, int regionX, int regionZ, boolean exactSizes,
+                            List<StoredChunk> chunks) throws IOException {
         try (FileChannel channel = FileChannel.open(file)) {
             ByteBuffer header = ByteBuffer.allocate(SECTOR_BYTES);
             if (!readFully(channel, header, 0)) return; // new region files can be empty
             for (int i = 0; i < CHUNKS_PER_REGION_SIDE * CHUNKS_PER_REGION_SIDE; i++) {
                 int entry = header.getInt(i * Integer.BYTES);
                 if (entry == 0) continue; // chunk not saved
-                ByteBuffer details = ByteBuffer.allocate(Integer.BYTES + 1);
-                if (!readFully(channel, details, (long) (entry >>> 8) * SECTOR_BYTES)) continue;
-                boolean separate = (details.get(Integer.BYTES) & STORED_SEPARATELY) != 0;
+                // The least it can be, so that it never outranks a chunk known to be bigger
+                int size = ((entry & 0xFF) - 1) * SECTOR_BYTES;
+                if (exactSizes) {
+                    ByteBuffer details = ByteBuffer.allocate(Integer.BYTES + 1);
+                    if (!readFully(channel, details, (long) (entry >>> 8) * SECTOR_BYTES)) continue;
+                    boolean separate = (details.get(Integer.BYTES) & STORED_SEPARATELY) != 0;
+                    size = separate ? Integer.MAX_VALUE : details.getInt(0);
+                }
                 chunks.add(new StoredChunk(
                         regionX * CHUNKS_PER_REGION_SIDE + i % CHUNKS_PER_REGION_SIDE,
                         regionZ * CHUNKS_PER_REGION_SIDE + i / CHUNKS_PER_REGION_SIDE,
-                        separate ? Integer.MAX_VALUE : details.getInt(0)));
+                        size));
             }
         }
     }

@@ -54,7 +54,7 @@ class ImportSpawnTest extends PluginTestBase {
         ByteBuffer data = ByteBuffer.allocate(4096 * (2 + indexThenSize.length / 2));
         for (int i = 0; i < indexThenSize.length; i += 2) {
             int sector = 2 + i / 2;
-            data.putInt(indexThenSize[i] * 4, sector << 8 | 1);
+            data.putInt(indexThenSize[i] * 4, sector << 8 | (indexThenSize[i + 1] / 4096 + 1));
             data.putInt(sector * 4096, indexThenSize[i + 1]);
             data.put(sector * 4096 + 4, (byte) 2);
         }
@@ -136,7 +136,25 @@ class ImportSpawnTest extends PluginTestBase {
             checks.incrementAndGet();
             return time.getAndAdd(100_000_000L); // each chunk takes 0.1 seconds
         }).findGround(spawn));
-        assertEquals(6, checks.get()); // once at the start, then after each of 5 chunks
+        assertEquals(6, checks.get()); // at the start, for the region file, then after each of 4 chunks
+    }
+
+    /** Reading the exact size of every chunk held up big worlds before the time limit even started. */
+    @Test
+    void buildIsStillFoundWhenThereIsNoTimeToReadExactSizes() throws IOException {
+        region("r.3.3.mca", 0, 900, 1, 900, 10, 9000);
+        importFort(world -> {
+            for (int i = 0; i <= 10; i++) clearColumns(world, 96 + i, 96);
+        });
+        World fort = server.getWorld("fort");
+        floor(fort, 106 * 16 + 8, 99, 96 * 16 + 8);
+        clearPlatform(fort);
+
+        AtomicLong time = new AtomicLong();
+        Location ground = new SpawnFinder(plugin.getLogger(), () -> time.getAndAdd(600_000_000L))
+                .findGround(new Location(fort, 0, 65, 0));
+
+        assertEquals(new Location(fort, 106 * 16 + 8, 100, 96 * 16 + 8), ground);
     }
 
     private static void clearPlatform(World world) {

@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 - 2026-12-26
 
 ### Fixed
-- Importing a world with no blocks in it no longer freezes the server for several seconds.
+- Importing an empty world no longer freezes the server for several seconds. Blueprint now spends about half a second at most looking for a safe spawn, then uses the glass platform.
 
 ## 0.2.1 - 2026-12-26
 
